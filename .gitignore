@@ -7,3 +7,4 @@ data/history.json
 assets/voices/*.onnx
 assets/voices/*.onnx.json
 backups/
+*.backup

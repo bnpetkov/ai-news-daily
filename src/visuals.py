@@ -160,7 +160,7 @@ def _fmt(n: float, decimals: int, dec_sep: str, signed: bool) -> str:
 def figure_frames(cfg, value: str, label: str, outdir: Path, fps: int) -> tuple[Path, int, int]:
     """Writes a PNG sequence (fig_000.png …) of the key figure counting up. Returns (pattern, n_frames, height)."""
     c = cfg["video"]["colors"]
-    W, Hh = cfg["video"]["width"], 300
+    W, Hh = cfg["video"]["width"], 270
     outdir.mkdir(parents=True, exist_ok=True)
     parsed = _parse_number(value)
     delay, count = int(0.35 * fps), int(0.9 * fps)
@@ -183,7 +183,7 @@ def figure_frames(cfg, value: str, label: str, outdir: Path, fps: int) -> tuple[
             # underline bar that grows with the count
             d.rounded_rectangle((72, 172, 72 + max(8, tw * e), 182), radius=5, fill=_rgb(c["accent"], alpha))
             if label:
-                d.text((72, 200), label, font=lf, fill=_rgb(c["muted"], alpha))
+                d.text((72, 186), label, font=lf, fill=_rgb(c["muted"], alpha))
         img.save(outdir / f"fig_{i:03d}.png")
     return outdir / "fig_%03d.png", n, Hh
 
@@ -212,21 +212,73 @@ def particles(cfg, path: Path, seed: int = 7):
 
 
 def outro_card(cfg, path: Path):
+    """Same CTA in every episode (video.cta_fr)."""
     v, c = cfg["video"], cfg["video"]["colors"]
     W, H = v["width"], v["height"]
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    _glow(img, (W * 0.5, H * 0.38), 380, c["accent"], alpha=120)
+    _glow(img, (W * 0.5, H * 0.36), 380, c["accent"], alpha=120)
+    _glow(img, (W * 0.7, H * 0.5), 260, c["accent2"], alpha=60)
     d = ImageDraw.Draw(img)
-    _center(d, 560, "Abonnez-vous", _font("Black", 124), _rgb(c["text"]), W)
-    _center(d, 740, "Votre minute IA, chaque jour", _font("SemiBold", 58), _rgb(c["muted"]), W)
-    _pill(d, W / 2, 880, v["handle"], _font("Bold", 56), _rgb(c["text"]), _rgb(c["accent"], 235),
+    cta = v.get("cta_fr", "Abonne-toi pour ne rien rater de l'IA en 1 minute !")
+    # "Abonne-toi" big, the rest on two lines with the brand part highlighted
+    head, _, rest = cta.partition(" pour ")
+    _center(d, 500, head, _font("Black", 140), _rgb(c["text"]), W)
+    if rest:
+        rest = "pour " + rest
+        cut = rest.find(" de l'")
+        l1, l2 = (rest[:cut + 3], rest[cut + 4:]) if cut > 0 else (rest, "")
+        _center(d, 700, l1, _font("SemiBold", 62), _rgb(c["muted"]), W)
+        if l2:
+            f, lines = _fit(d, l2, "ExtraBold", W - 140, 1, 88, 56)
+            _center(d, 790, lines[0], f, _rgb(c["accent2"]), W)
+    _pill(d, W / 2, 960, v["handle"], _font("Bold", 56), _rgb(c["text"]), _rgb(c["accent"], 235),
           pad_x=44, pad_y=22, anchor="c")
-    _center(d, 1060, "▶  À demain !", _font("Bold", 54), _rgb(c["accent2"]), W)
+    _center(d, 1130, "▶  À demain !", _font("Bold", 50), _rgb(c["text"], 200), W)
+    img.save(path)
+
+
+def progress_bar(cfg, path: Path, h: int = 10):
+    """Gradient fill (accent → accent2) with a glowing head at its right edge.
+    It slides in from the left in render.py (x = -W + W·t/T), so the head always marks "now"."""
+    v, c = cfg["video"], cfg["video"]["colors"]
+    W, pad = v["width"], 24
+    img = Image.new("RGBA", (W + pad, h + 2 * pad), (0, 0, 0, 0))
+    a, b = _rgb(c["accent"]), _rgb(c["accent2"])
+    bar = Image.new("RGBA", (W, h))
+    bd = ImageDraw.Draw(bar)
+    for x in range(W):
+        k = x / (W - 1)
+        bd.line((x, 0, x, h), fill=tuple(int(a[i] + (b[i] - a[i]) * k) for i in range(3)) + (240,))
+    glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.ellipse((W - 18, pad + h / 2 - 18, W + 18, pad + h / 2 + 18), fill=_rgb(c["accent2"], 200))
+    glow = glow.filter(ImageFilter.GaussianBlur(9))
+    img.alpha_composite(glow)
+    img.alpha_composite(bar, (0, pad))
+    hd = ImageDraw.Draw(img)
+    hd.ellipse((W - 9, pad + h / 2 - 9, W + 9, pad + h / 2 + 9), fill=(255, 255, 255, 255))
+    img.save(path)
+    return pad  # vertical offset of the bar inside the PNG
+
+
+def light_sweep(cfg, path: Path):
+    """Soft diagonal light band that sweeps across the screen at each scene change."""
+    v, c = cfg["video"], cfg["video"]["colors"]
+    W, H = v["width"], v["height"]
+    bw = 520
+    img = Image.new("RGBA", (bw * 3, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    skew = 420
+    d.polygon([(bw + skew, 0), (2 * bw + skew, 0), (2 * bw - skew, H), (bw - skew, H)], fill=_rgb(c["accent2"], 70))
+    d.polygon([(bw + skew + 170, 0), (bw + skew + 260, 0), (bw - skew + 260, H), (bw - skew + 170, H)],
+              fill=(255, 255, 255, 80))
+    img = img.filter(ImageFilter.GaussianBlur(60))
     img.save(path)
 
 
 def build_cards(cfg, script: dict, date_fr: str, workdir: Path) -> dict:
-    """Returns {"cards": {section: png}, "figures": {section: (pattern, n, y)}, "particles": png}."""
+    """Returns {"cards": {section: png}, "figures": {section: (pattern, n, y)}, "particles": png,
+    "progress": (png, y_pad), "sweep": png}."""
     cards, figures = {}, {}
     p = workdir / "card_hook.png"
     hook_card(cfg, date_fr, len(script["stories"]), p)
@@ -239,10 +291,15 @@ def build_cards(cfg, script: dict, date_fr: str, workdir: Path) -> dict:
         if isinstance(kf, dict) and kf.get("value"):
             pat, n, _ = figure_frames(cfg, str(kf["value"]), str(kf.get("label", "")),
                                       workdir / f"fig{i}", cfg["video"]["fps"])
-            figures[f"story{i}"] = (pat, n, bottom + 30)
+            figures[f"story{i}"] = (pat, n, bottom + 20)
     p = workdir / "card_outro.png"
     outro_card(cfg, p)
     cards["outro"] = p
     part = workdir / "particles.png"
     particles(cfg, part, seed=zlib.crc32(script.get("date", "").encode()) % 1000)
-    return {"cards": cards, "figures": figures, "particles": part}
+    prog = workdir / "progress.png"
+    prog_pad = progress_bar(cfg, prog)
+    sweep = workdir / "sweep.png"
+    light_sweep(cfg, sweep)
+    return {"cards": cards, "figures": figures, "particles": part,
+            "progress": (prog, prog_pad), "sweep": sweep}

@@ -25,11 +25,12 @@ RÈGLES DU SCRIPT
 - Total de la voix off (hook + toutes les phrases + outro) : entre {wmin} et {wmax} mots en français.
 - hook_fr : une seule phrase accrocheuse (≤ 12 mots).
 - Pour chaque actualité : 2 ou 3 phrases courtes (≤ 16 mots chacune) : ce qui s'est passé, puis pourquoi c'est important.
-- outro_fr : une phrase, invite à s'abonner pour la minute IA de demain.
+- outro_fr : EXACTEMENT « {cta_fr} » (phrase fixe, identique chaque jour) ; outro_en : « {cta_en} ».
 - Style oral, simple, dynamique. Explique tout terme technique en quelques mots.
 - UNIQUEMENT des faits présents dans les articles fournis. N'invente aucun chiffre, date, nom ou citation.
   En cas de doute, omets le détail.
-- Écris les nombres et sigles comme ils doivent être prononcés naturellement par une voix de synthèse.
+- Écris les nombres comme ils doivent être prononcés naturellement par une voix de synthèse.
+  Garde l'orthographe normale des sigles et noms (IA, LLM, OpenAI, ChatGPT) : la prononciation est gérée automatiquement.
 - headline_fr : titre à l'écran, 6 mots maximum.
 - sentences_en / hook_en / outro_en : traduction anglaise naturelle, MÊME NOMBRE de phrases que le français.
 - source : nom du média ; url : l'URL exacte de l'article utilisé.
@@ -152,7 +153,8 @@ def write_script(cfg: dict, articles: list[dict], date_fr: str, shorter: bool = 
     last_err = None
     for attempt in range(1, 4):
         prompt = PROMPT.format(date_fr=date_fr, articles=json.dumps(compact, ensure_ascii=False, indent=1),
-                               n=n, wmin=wmin, wmax=wmax, extra=extra)
+                               n=n, wmin=wmin, wmax=wmax, extra=extra,
+                               cta_fr=cfg["video"].get("cta_fr", ""), cta_en=cfg["video"].get("cta_en", ""))
         try:
             if lcfg["backend"] == "anthropic_api":
                 raw = _ask_api(prompt, lcfg["api_model"], lcfg["timeout_sec"])
@@ -162,6 +164,8 @@ def write_script(cfg: dict, articles: list[dict], date_fr: str, shorter: bool = 
             else:
                 raw = _ask_claude_cli(prompt, lcfg["timeout_sec"])
             script = _extract_json(raw)
+            if cfg["video"].get("cta_fr"):  # fixed closing line, whatever the model wrote
+                script["outro_fr"], script["outro_en"] = cfg["video"]["cta_fr"], cfg["video"].get("cta_en", "")
         except Exception as e:
             last_err = str(e)
             log.warning("script attempt %d failed: %s", attempt, e)

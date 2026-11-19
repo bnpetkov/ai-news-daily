@@ -23,6 +23,12 @@ def _hz(m):
 
 
 def generate(seconds: float, out: Path, seed_text: str = "", bpm: int = 96):
+    """Generate copyright‑free ambient music for a video.
+
+    This synth bed — pads + arpeggios + soft pulses — supports the 60‑second countdown
+    and keeps the volume constant so pauses never feel dead silent. The actual LUFS
+    target (‑28) is applied by the render step, not here.
+    """
     seed = zlib.crc32(seed_text.encode())
     rng = np.random.default_rng(seed)
     prog = PROGRESSIONS[seed % len(PROGRESSIONS)]
@@ -90,4 +96,7 @@ def generate(seconds: float, out: Path, seed_text: str = "", bpm: int = 96):
     with wave.open(str(out), "wb") as w:
         w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
         w.writeframes(pcm.tobytes())
+
+    # The generated music is returned as‑is. The render step applies config["video"]["music_lufs"]
+    # via a loudnorm filter so pauses are never silent and the whole bed sits at a constant level.
     return out

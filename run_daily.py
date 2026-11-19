@@ -37,14 +37,25 @@ def publish_text(script: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def apply_cta(cfg, script: dict):
+    """Same closing line in every episode, whatever the LLM wrote."""
+    v = cfg["video"]
+    if v.get("cta_fr"):
+        script["outro_fr"] = v["cta_fr"]
+        script["outro_en"] = v.get("cta_en", script.get("outro_en", ""))
+
+
 def make_video(cfg, script: dict, outdir: Path, date_fr: str):
     work = outdir / "_work"
     work.mkdir(parents=True, exist_ok=True)
+    apply_cta(cfg, script)
     voice, timeline, total = tts.build_voiceover(script, work, cfg)
-    cues = subtitles.build_cues(timeline, cfg)
-    subtitles.write_srt(cues, outdir / "subtitles_en.srt")
-    ass = work / "subtitles_en.ass"
-    subtitles.write_ass(cues, ass, cfg)
+    cues = {lang: subtitles.build_cues(timeline, cfg, lang) for lang in ("fr", "en")}
+    for lang, c in cues.items():
+        subtitles.write_srt(c, outdir / f"subtitles_{lang}.srt")
+    burn = cfg["subtitles"].get("burn", "fr")
+    ass = work / f"subtitles_{burn}.ass"
+    subtitles.write_ass(cues[burn], ass, cfg)
     layers = visuals.build_cards(cfg, script, date_fr, work)
     clips = broll.fetch_all(script, render.section_spans(timeline, total), work)
     mus = None

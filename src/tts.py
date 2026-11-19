@@ -1,29 +1,51 @@
-"""Step 3 — French voice-over, one clip per sentence (gives exact subtitle timing)."""
+"""Step 3 — French voice-over, one clip per sentence, with word-level timestamps.
+
+edge-tts gives WordBoundary events → exact karaoke timing for every on-screen word.
+The pronunciation dictionary (src/pronounce.py) only changes what is spoken; word timings are
+mapped back to the original on-screen words. Piper (offline fallback) has no word events →
+timings are estimated from word length.
+"""
 import asyncio
 import sys
+import time
 import wave
 from pathlib import Path
 
+import numpy as np
+
+from . import pronounce
 from .util import ROOT, duration, log, run
 
 RATE = 24000  # Hz, mono 16-bit
+SILENCE = 10 ** (-50 / 20) * 32768  # -50 dBFS, same threshold as before
 
 
-def _edge(text: str, out_mp3: Path, cfg: dict):
+def _edge(text: str, out_mp3: Path, cfg: dict) -> list[tuple[str, float, float]]:
+    """Synthesise with edge-tts. Returns word boundaries [(text, start_s, end_s)] relative to audio start."""
     import edge_tts
     voices = cfg.get("edge_voices") or [cfg.get("edge_voice", "fr-FR-HenriNeural")]
     if cfg.get("_edge_ok"):  # once a voice worked, stick with it for the whole video
         voices = [cfg["_edge_ok"]]
+
+    async def synth(voice):
+        comm = edge_tts.Communicate(text, voice, rate=cfg.get("edge_rate", "+0%"), boundary="WordBoundary")
+        audio, words = bytearray(), []
+        async for ch in comm.stream():
+            if ch["type"] == "audio":
+                audio += ch["data"]
+            elif ch["type"] == "WordBoundary":
+                # Use the full boundary text for better alignment
+                words.append((ch["text"], ch["offset"] / 1e7, (ch["offset"] + ch["duration"]) / 1e7))
+        return bytes(audio), words
+
     last = None
-    import time
     for voice in [v for v in voices for _ in range(2)]:  # each voice gets 2 tries (network hiccups)
         try:
-            out_mp3.unlink(missing_ok=True)
-            comm = edge_tts.Communicate(text, voice, rate=cfg.get("edge_rate", "+0%"))
-            asyncio.run(comm.save(str(out_mp3)))
-            if out_mp3.exists() and out_mp3.stat().st_size > 1000:
+            audio, words = asyncio.run(synth(voice))
+            if len(audio) > 1000:
+                out_mp3.write_bytes(audio)
                 cfg["_edge_ok"] = voice
-                return
+                return words
             last = "no audio"
         except Exception as e:
             last = e
@@ -31,23 +53,87 @@ def _edge(text: str, out_mp3: Path, cfg: dict):
     raise RuntimeError(f"edge-tts failed: {last}")
 
 
-def _piper(text: str, out_wav: Path, cfg: dict):
+def _piper(text: str, out_wav: Path, cfg: dict) -> list:
     model = ROOT / cfg["piper_model"]
     if not model.exists():
         raise RuntimeError(f"piper model missing: {model} (see README)")
     run([sys.executable, "-m", "piper", "-m", str(model), "-f", str(out_wav),
          "--length-scale", str(cfg.get("piper_length_scale", 1.0))], input=text)
+    return []
 
 
-def _to_wav(src: Path, dst: Path):
-    # trim leading/trailing silence so pauses are controlled by us
-    run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-af",
-         "silenceremove=start_periods=1:start_threshold=-50dB,areverse,"
-         "silenceremove=start_periods=1:start_threshold=-50dB,areverse",
-         "-ac", "1", "-ar", str(RATE), "-sample_fmt", "s16", str(dst)])
+def _to_wav(src: Path, dst: Path) -> float:
+    """Decode to mono 24 kHz and trim leading/trailing silence (pauses are controlled by us).
+    Returns the seconds trimmed at the start, so word timestamps can be shifted to match."""
+    run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-ac", "1", "-ar", str(RATE),
+         "-sample_fmt", "s16", str(dst)])
+    with wave.open(str(dst)) as w:
+        pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+    loud = np.flatnonzero(np.abs(pcm.astype(np.int32)) > SILENCE)
+    if not len(loud):
+        return 0.0
+    a, b = int(loud[0]), int(loud[-1]) + 1
+    with wave.open(str(dst), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE)
+        w.writeframes(pcm[a:b].tobytes())
+    return a / RATE
 
 
-def synth_sentence(text: str, dst: Path, cfg: dict) -> str:
+def _norm(s: str) -> str:
+    return "".join(c for c in s.lower() if c.isalnum())
+
+
+def estimate_words(words: list[str], start: float, end: float) -> list[dict]:
+    """Spread words over [start, end] proportionally to their length (no real timings available)."""
+    weights = [len(w) + 2 for w in words]
+    tot, t, out = sum(weights) or 1, start, []
+    for w, wt in zip(words, weights):
+        d = (end - start) * wt / tot
+        out.append({"w": w, "start": t, "end": t + d})
+        t += d
+    return out
+
+
+def align_words(shown: list[str], spoken: list[str], bounds: list[tuple[str, float, float]],
+                dur: float) -> list[dict]:
+    """Map edge-tts boundaries (spoken text) back to on-screen words.
+
+    Both sides are flattened to alphanumeric characters; each boundary's duration is spread over
+    its characters, so a display word gets the time of the characters it was spoken as — robust
+    to splits ("l'I" + "A") and merges ("1 minute") the TTS engine makes.
+    """
+    cs, ce = [], []
+    for text, a, b in bounds:
+        n = len(_norm(text))
+        for k in range(n):
+            cs.append(a + (b - a) * k / n)
+            ce.append(a + (b - a) * (k + 1) / n)
+    targets = [_norm(s) for s in spoken]
+    total = sum(len(t) for t in targets)
+    if not cs or not total:
+        return estimate_words(shown, 0.0, dur)
+    if len(cs) != total:
+        log.debug("word alignment: %d spoken chars vs %d boundary chars (proportional)", total, len(cs))
+    scale = len(cs) / total
+    out, pos = [], 0
+    for w, t in zip(shown, targets):
+        if not t:  # pure punctuation ("—", "!") → glue to the previous word
+            if out:
+                out[-1]["w"] += " " + w
+            else:
+                out.append({"w": w, "start": cs[0], "end": cs[0]})
+            continue
+        c0 = min(len(cs) - 1, int(round(pos * scale)))
+        c1 = max(c0 + 1, min(len(cs), int(round((pos + len(t)) * scale))))
+        out.append({"w": w, "start": cs[c0], "end": ce[c1 - 1]})
+        pos += len(t)
+    return out
+
+
+def synth_sentence(text: str, dst: Path, cfg: dict) -> tuple[str, list[dict]]:
+    """Synthesise one sentence. Returns (engine, words) — word times relative to the trimmed clip."""
+    spoken, shown, spoken_words = pronounce.speak(text) if cfg.get("pronunciation", True) \
+        else (text, text.split(), text.split())
     engines = [cfg["engine"]] + ([cfg["fallback"]] if cfg.get("fallback") and cfg["fallback"] != cfg["engine"] else [])
     last = None
     for eng in engines:
@@ -55,10 +141,14 @@ def synth_sentence(text: str, dst: Path, cfg: dict) -> str:
             continue
         try:
             raw = dst.with_suffix(".raw.mp3" if eng == "edge" else ".raw.wav")
-            (_edge if eng == "edge" else _piper)(text, raw, cfg)
-            _to_wav(raw, dst)
+            bounds = (_edge if eng == "edge" else _piper)(spoken, raw, cfg)
+            lead = _to_wav(raw, dst)
             raw.unlink(missing_ok=True)
-            return eng
+            with wave.open(str(dst)) as w:
+                dur = w.getnframes() / RATE
+            bounds = [(t, max(0.0, a - lead), min(dur, b - lead)) for t, a, b in bounds]
+            words = align_words(shown, spoken_words, bounds, dur) if bounds else estimate_words(shown, 0.0, dur)
+            return eng, words
         except Exception as e:
             last = e
             log.warning("tts engine %s failed: %s", eng, str(e)[:300])
@@ -71,7 +161,7 @@ def build_voiceover(script: dict, workdir: Path, cfg: dict) -> tuple[Path, list[
     """Returns (voice.wav, timeline, total_seconds).
 
     timeline = [{"section": "hook"|"story1".."storyN"|"outro", "fr": str, "en": str,
-                 "start": float, "end": float}, ...]
+                 "start": float, "end": float, "words": [{"w", "start", "end"}, ...]}, ...]
     """
     tcfg = cfg["tts"]
     clips = workdir / "clips"
@@ -98,12 +188,15 @@ def build_voiceover(script: dict, workdir: Path, cfg: dict) -> tuple[Path, list[
                 t += pad
             k += 1
             wav = clips / f"{k:02d}.wav"
-            used.add(synth_sentence(fr, wav, tcfg))
+            eng, words = synth_sentence(fr, wav, tcfg)
+            used.add(eng)
             with wave.open(str(wav)) as w:
                 data = w.readframes(w.getnframes())
             d = len(data) / 2 / RATE
             frames.append(data)
-            timeline.append({"section": name, "fr": fr, "en": en, "start": t, "end": t + d})
+            words = [{**w, "start": t + w["start"], "end": t + w["end"]} for w in words]
+            timeline.append({"section": name, "fr": fr, "en": en, "start": t, "end": t + d,
+                             "words": words, "timing": "edge" if eng == "edge" else "estimated"})
             t += d
     frames.append(b"\x00\x00" * int(RATE * 0.6))
     t += 0.6
@@ -121,6 +214,8 @@ def build_voiceover(script: dict, workdir: Path, cfg: dict) -> tuple[Path, list[
         log.info("voice %.1fs > %.1fs → speeding up ×%.3f", t, tcfg["max_duration"], speed)
         for seg in timeline:
             seg["start"] /= speed; seg["end"] /= speed
+            for w in seg["words"]:
+                w["start"] /= speed; w["end"] /= speed
         t /= speed
 
     out = workdir / "voice.wav"

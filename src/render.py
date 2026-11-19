@@ -1,14 +1,16 @@
 """Step 6 — assemble everything with ffmpeg.
 
 Layers (bottom → top): animated gradient · B-roll (optional) · drifting particles ·
-title cards · animated key figures · progress bar · karaoke subtitles.
-Audio: voice + background music ducked under the voice.
+title cards (cross-fade + eased slide between scenes) · animated key figures · light sweep at
+each scene change · gradient progress bar · French karaoke subtitles.
+Audio: voice (-14 LUFS) + constant subtle music bed (video.music_lufs, default -28 LUFS).
 """
 from pathlib import Path
 
 from .util import ROOT, log, run
 
 FADE = 0.3
+SWEEP = 0.55  # seconds for the light band to cross the screen
 
 
 def section_spans(timeline: list[dict], total: float) -> list[tuple[str, float, float]]:
@@ -37,6 +39,7 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
     spans = section_spans(timeline, total)
     cards, figures, part = layers["cards"], layers["figures"], layers["particles"]
     broll = broll or {}
+    X = float(v.get("transition", 0.45))  # total scene-change time: half to leave, half to arrive
 
     inputs: list[str] = []
     idx = 0
@@ -76,39 +79,59 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
     f.append(f"[{k}:v]format=rgba[pt]")
     overlay("pt", 0, total, y=f"'-mod(t*22,{H})'")
 
-    # title cards: slide up + fade
-    for name, a, b in spans:
+    # title cards: outgoing drifts up + fades (ease-in), then incoming rises + fades in (ease-out).
+    # Sequential, not overlapping (two cards at half opacity = unreadable double text);
+    # the light sweep covers the cut.
+    last_i = len(spans) - 1
+    for i, (name, a, b) in enumerate(spans):
         d = b - a
+        fin = X / 2 if i > 0 else FADE
+        fout = X / 2 if i < last_i else FADE
+        move = (f"if(lt(t,{a + fin:.3f}),110*pow(1-(t-{a:.3f})/{fin:.3f},3),"
+                f"if(gt(t,{b - fout:.3f}),-90*pow((t-{b - fout:.3f})/{fout:.3f},2),0))")
         k = add("-loop", "1", "-framerate", str(fps), "-t", f"{d:.3f}", "-i", str(cards[name]))
-        f.append(f"[{k}:v]format=rgba,fade=t=in:st=0:d={FADE}:alpha=1,"
-                 f"fade=t=out:st={max(0, d - FADE):.3f}:d={FADE}:alpha=1,"
+        f.append(f"[{k}:v]format=rgba,fade=t=in:st=0:d={fin:.3f}:alpha=1,"
+                 f"fade=t=out:st={max(0, d - fout):.3f}:d={fout:.3f}:alpha=1,"
                  f"setpts=PTS-STARTPTS+{a:.3f}/TB[cd{k}]")
-        overlay(f"cd{k}", a, b, y=f"'max(0,40-200*(t-{a:.3f}))'")
+        overlay(f"cd{k}", a, b, y=f"'{move}'")
 
-        # key figure counting up
+        # key figure counting up (moves with its card)
         if name in figures:
             pattern, n, fy = figures[name]
             k2 = add("-framerate", str(fps), "-i", str(pattern))
             hold = max(0.1, d - n / fps)
             f.append(f"[{k2}:v]format=rgba,tpad=stop_mode=clone:stop_duration={hold:.3f},"
-                     f"fade=t=out:st={max(0, d - FADE):.3f}:d={FADE}:alpha=1,"
+                     f"fade=t=out:st={max(0, d - fout):.3f}:d={fout:.3f}:alpha=1,"
                      f"setpts=PTS-STARTPTS+{a:.3f}/TB[fg{k2}]")
-            overlay(f"fg{k2}", a, b, y=str(fy))
+            overlay(f"fg{k2}", a, b, y=f"'{fy}+{move}'")
 
-    accent = v["colors"]["accent"].lstrip("#")
-    f.append(f"[{last}]drawbox=x=0:y=0:w=iw:h=14:color=white@0.12:t=fill,"
-             f"drawbox=x=0:y=0:w='iw*t/{total:.3f}':h=14:color=0x{accent}@0.95:t=fill,"
-             f"ass='{_esc(ass)}':fontsdir='{_esc(ROOT / 'assets' / 'fonts')}'[vout]")
+    # light sweep across the screen at every scene change
+    if layers.get("sweep"):
+        for _, a0, _ in spans[1:]:
+            t0 = a0 - SWEEP / 2
+            k = add("-loop", "1", "-framerate", str(fps), "-t", f"{SWEEP:.3f}", "-i", str(layers["sweep"]))
+            f.append(f"[{k}:v]format=rgba,setpts=PTS-STARTPTS+{t0:.3f}/TB[sw{k}]")
+            overlay(f"sw{k}", t0, t0 + SWEEP, x=f"'-w+(W+w)*(t-{t0:.3f})/{SWEEP:.3f}'")
 
-    # audio
+    # progress bar: faint track + gradient fill sliding in from the left, glowing head = "now"
+    f.append(f"[{last}]drawbox=x=0:y=0:w=iw:h=10:color=white@0.14:t=fill[pbt]")
+    last = "pbt"
+    if layers.get("progress"):
+        prog, pad = layers["progress"]
+        k = add("-loop", "1", "-framerate", str(fps), "-t", f"{total:.3f}", "-i", str(prog))
+        f.append(f"[{k}:v]format=rgba[pb]")
+        overlay("pb", 0, total, x=f"'-{W}+{W}*t/{total:.3f}'", y=str(-pad))
+    f.append(f"[{last}]ass='{_esc(ass)}':fontsdir='{_esc(ROOT / 'assets' / 'fonts')}'[vout]")
+
+    # audio: voice + constant music bed at a fixed loudness (no ducking → pauses are never silent)
     vi = add("-i", str(voice))
     if music and Path(music).exists():
         mi = add("-stream_loop", "-1", "-i", str(music))
-        vol = v.get("music_volume", 0.18)
-        f.append(f"[{vi}:a]asplit=2[vo][sc]")
-        f.append(f"[{mi}:a]lowpass=f=4200,volume={vol},afade=t=out:st={max(0, total - 1.5):.3f}:d=1.5[mu]")
-        f.append("[mu][sc]sidechaincompress=threshold=0.02:ratio=6:attack=15:release=350[duck]")
-        f.append("[vo][duck]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]")
+        lufs = float(v.get("music_lufs", -28))
+        f.append(f"[{mi}:a]atrim=0:{total + 1:.3f},aformat=channel_layouts=stereo,lowpass=f=4200,"
+                 f"loudnorm=I={lufs}:LRA=7:TP=-9,aresample=48000,"
+                 f"afade=t=in:d=1.0,afade=t=out:st={max(0, total - 1.5):.3f}:d=1.5[mu]")
+        f.append(f"[{vi}:a][mu]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]")
         amap = "[aout]"
     else:
         amap = f"{vi}:a"
@@ -118,7 +141,8 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
            "-c:v", "libx264", "-preset", "veryfast", "-crf", str(v["crf"]), "-pix_fmt", "yuv420p",
            "-r", str(fps), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
     log.info("rendering %s (%.1fs, %d sections, %d b-roll, music: %s)",
-             out.name, total, len(spans), len(broll), "yes" if music else "no")
+             out.name, total, len(spans), len(broll),
+             f"{v.get('music_lufs', -28)} LUFS" if music else "no")
     run(cmd)
 
 

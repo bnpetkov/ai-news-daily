@@ -1,0 +1,29 @@
+# ─────────────────────────────────────────────────────────────
+#  French TTS pronunciation dictionary
+#  Only changes what the VOICE reads — the on-screen text keeps the original spelling.
+#
+#  case:   exact-case matches (acronyms: "IA" must not hit "ia")
+#  nocase: case-insensitive matches (plurals: add them explicitly)
+#  Keys are single words (no spaces). Matching is on whole words, so "IA" also
+#  matches inside "l'IA" / "d'IA" but not inside "IAM".
+#  Tip: dotted acronyms ("L.L.M.") read letter by letter; after an elision
+#  (l'/d'/qu') dots become hyphens automatically ("l'I-A") — "l'I.A." makes the voice pause.
+# ─────────────────────────────────────────────────────────────
+case:
+  IA: "I.A."
+  IAs: "I.A."
+  LLM: "L.L.M."
+  LLMs: "L.L.M."
+  OpenAI: "Open A.I."
+  ChatGPT: "Tchat G.P.T."
+  GPT: "G.P.T."
+  AGI: "A.G.I."
+  GPU: "G.P.U."
+  GPUs: "G.P.U."
+  API: "A.P.I."
+  APIs: "A.P.I."
+  xAI: "X A.I."
+nocase:
+  cyberattaque: "cybèr-attaque"
+  cyberattaques: "cybèr-attaques"
+  cybersécurité: "cybèr-sécurité"

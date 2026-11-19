@@ -6,6 +6,7 @@ import re
 import time
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import feedparser
@@ -14,7 +15,11 @@ import requests
 from .util import ROOT, log, read_json, write_json
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) ia1minute/1.0 (+news digest)"
-HISTORY = ROOT / "data" / "history.json"
+HISTORY = ROOT / "data" / "history.json"   # default; other themes: cfg["_paths"]["history"]
+
+
+def _history_file(cfg) -> Path:
+    return cfg.get("_paths", {}).get("history", HISTORY)
 
 
 def _clean(text: str, limit: int = 700) -> str:
@@ -153,7 +158,7 @@ def dedupe(items: list[dict]) -> list[dict]:
 
 
 def load_history(cfg) -> dict:
-    hist = read_json(HISTORY, {"used": []})
+    hist = read_json(_history_file(cfg), {"used": []})
     keep = time.time() - cfg["news"]["history_days"] * 86400
     hist["used"] = [h for h in hist["used"] if h.get("ts", 0) > keep]
     return hist
@@ -164,7 +169,7 @@ def save_history(cfg, stories: list[dict]):
     for s in stories:
         hist["used"].append({"id": _id(s), "title": s.get("title", s.get("headline_fr", "")),
                              "url": s["url"], "ts": time.time()})
-    write_json(HISTORY, hist)
+    write_json(_history_file(cfg), hist)
 
 
 def collect(cfg: dict) -> list[dict]:

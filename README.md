@@ -61,6 +61,7 @@ journalctl --user -u ia1minute -n 50           # лог от последнот�
 - `video.music` — `auto` = всеки ден се генерира оригинална фонова музика (без авторски права); `""` = без музика; или път до твой файл. `video.music_lufs` (−28) е силата ѝ — постоянна, под гласа (−14)
 - **B-roll видеа:** вземи безплатен ключ от https://www.pexels.com/api/ и го сложи в `.env` като `PEXELS_API_KEY=...`. Тогава зад всяка новина ще има кратко стоково видео. Без ключ се ползва анимираният фон.
 - `llm.backend` — `claude_cli` (по подразбиране) или `anthropic_api` (с ключ в `.env`)
+- **Друга тема / канал:** копирай `config.yaml` (напр. `sante.yaml`), добави ключ `theme: sante` и пускай с `python run_daily.py --config sante.yaml`. Тогава файловете отиват в `output/sante/ГГГГ-ММ-ДД/`, `data/history-sante.json` и `logs/sante-ГГГГ-ММ-ДД.log`. Без `--config` (т.е. `config.yaml`) пътищата са както досега.
 
 ## Бележка за Claude Code на сървъра
 Ако нещо не работи, кажи на Claude Code: *„Прочети README.md и логовете в `logs/` на ai-news-daily и оправи проблема“.*

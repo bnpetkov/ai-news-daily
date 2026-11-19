@@ -4,6 +4,7 @@ __pycache__/
 output/
 logs/
 data/history.json
+data/history-*.json
 assets/voices/*.onnx
 assets/voices/*.onnx.json
 backups/

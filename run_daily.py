@@ -5,6 +5,8 @@
   python run_daily.py --dry-run       news + script only (no audio/video)
   python run_daily.py --force         redo today's video
   python run_daily.py --from-script output/2026-11-20/script.json   render from an existing script
+  python run_daily.py --config sante.yaml   another theme → output/<theme>/, data/history-<theme>.json,
+                                            logs/<theme>-<day>.log  (theme = "theme" key of that config)
 """
 import argparse
 import logging
@@ -14,16 +16,16 @@ import traceback
 from pathlib import Path
 
 from src import broll, fetch, music, render, scriptgen, subtitles, tts, visuals
-from src.util import (ROOT, french_date, load_config, load_env, log, now, read_json, subtitle_lang,
-                      write_json)
+from src.util import (ROOT, french_date, load_config, load_env, log, now, read_json, resolve_config,
+                      setup_paths, subtitle_lang, write_json)
 
 
-def setup_logging(day: str):
+def setup_logging(day: str, prefix: str = ""):
     (ROOT / "logs").mkdir(exist_ok=True)
     fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S")
     root = logging.getLogger()
     root.setLevel(logging.INFO)
-    for h in (logging.StreamHandler(sys.stdout), logging.FileHandler(ROOT / "logs" / f"{day}.log", encoding="utf-8")):
+    for h in (logging.StreamHandler(sys.stdout), logging.FileHandler(ROOT / "logs" / f"{prefix}{day}.log", encoding="utf-8")):
         h.setFormatter(fmt)
         root.addHandler(h)
 
@@ -80,18 +82,23 @@ def main():
     ap.add_argument("--from-script", type=Path)
     ap.add_argument("--llm", choices=["claude_cli", "anthropic_api", "ollama"],
                     help="override llm.backend for this run (e.g. to compare with --dry-run)")
+    ap.add_argument("--config", type=Path, help="config file (default: config.yaml)")
     ap.add_argument("--keep-work", action="store_true", help="keep intermediate files")
     args = ap.parse_args()
 
     load_env()
-    cfg = load_config()
+    config_path = resolve_config(args.config)
+    cfg = load_config(config_path)
+    paths = setup_paths(cfg, config_path)
     if args.llm:
         cfg["llm"]["backend"] = args.llm
     today = now(cfg)
     day = today.strftime("%Y-%m-%d")
     date_fr = french_date(today)
-    setup_logging(day)
-    outdir = ROOT / "output" / day
+    setup_logging(day, paths["log_prefix"])
+    if paths["theme"]:
+        log.info("theme %s (config %s)", paths["theme"], config_path)
+    outdir = paths["output"] / day
 
     if (outdir / "video.mp4").exists() and not (args.force or args.dry_run or args.from_script):
         log.info("video for %s already exists (use --force to redo)", day)

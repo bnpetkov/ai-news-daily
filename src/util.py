@@ -21,6 +21,37 @@ def load_config(path: Path | None = None) -> dict:
         return yaml.safe_load(f)
 
 
+DEFAULT_CONFIG = ROOT / "config.yaml"
+
+
+def resolve_config(path: Path | None) -> Path:
+    """--config value → absolute path (relative to the current dir, else to the project root)."""
+    if path is None:
+        return DEFAULT_CONFIG
+    if not path.is_absolute() and not path.exists() and (ROOT / path).exists():
+        path = ROOT / path
+    return path.resolve()
+
+
+def setup_paths(cfg: dict, config_path: Path) -> dict:
+    """Where this config writes its files. Stored in cfg["_paths"].
+
+    config.yaml           → output/<day>/,         data/history.json,         logs/<day>.log
+    any other config file → output/<theme>/<day>/, data/history-<theme>.json, logs/<theme>-<day>.log
+    """
+    if config_path.resolve() == DEFAULT_CONFIG.resolve():
+        theme, paths = None, {"output": ROOT / "output", "history": ROOT / "data" / "history.json",
+                              "log_prefix": ""}
+    else:
+        theme = str(cfg.get("theme") or "").strip()
+        if not theme or not all(c.isalnum() or c in "-_" for c in theme):
+            raise ValueError(f'{config_path}: needs a "theme" key (letters, digits, - or _), got {theme!r}')
+        paths = {"output": ROOT / "output" / theme, "history": ROOT / "data" / f"history-{theme}.json",
+                 "log_prefix": f"{theme}-"}
+    cfg["_paths"] = {**paths, "theme": theme, "config": config_path}
+    return cfg["_paths"]
+
+
 def subtitle_lang(cfg: dict) -> str:
     """subtitles.language: "en" (default) or "fr".
     "fr" = subtitles use the exact French text the voice speaks, and no English translation is needed."""

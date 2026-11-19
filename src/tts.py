@@ -167,10 +167,14 @@ def build_voiceover(script: dict, workdir: Path, cfg: dict) -> tuple[Path, list[
     clips = workdir / "clips"
     clips.mkdir(parents=True, exist_ok=True)
 
-    sections = [("hook", [(script["hook_fr"], script["hook_en"])])]
+    # English is optional (subtitles.language: fr) → "" when the script has no translation
+    sections = [("hook", [(script["hook_fr"], script.get("hook_en", ""))])]
     for i, s in enumerate(script["stories"], 1):
-        sections.append((f"story{i}", list(zip(s["sentences_fr"], s["sentences_en"]))))
-    sections.append(("outro", [(script["outro_fr"], script["outro_en"])]))
+        en = s.get("sentences_en") or []
+        if len(en) != len(s["sentences_fr"]):  # never drop a French sentence because of the translation
+            en = [""] * len(s["sentences_fr"])
+        sections.append((f"story{i}", list(zip(s["sentences_fr"], en))))
+    sections.append(("outro", [(script["outro_fr"], script.get("outro_en", ""))]))
 
     timeline, frames, t = [], [], 0.25
     frames.append(b"\x00\x00" * int(RATE * 0.25))

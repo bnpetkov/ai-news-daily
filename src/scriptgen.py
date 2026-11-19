@@ -1,4 +1,4 @@
-"""Step 2 — pick the stories and write the French script + English translation."""
+"""Step 2 — pick the stories and write the French script (+ English translation when subtitles.language: en)."""
 import json
 import os
 import re
@@ -6,7 +6,7 @@ import subprocess
 
 import requests
 
-from .util import log
+from .util import log, needs_en
 
 PROMPT = """Tu es le rédacteur en chef de « IA en 1 minute », une vidéo verticale quotidienne
 (TikTok / YouTube Shorts / Reels) qui résume les actualités de l'intelligence artificielle.
@@ -19,21 +19,20 @@ TÂCHE
 1. Choisis les {n} actualités les plus intéressantes pour un large public francophone.
    Varie les sujets (ex. : nouveau modèle/produit, recherche, régulation/entreprise/société).
    Évite les promotions, les tutoriels et les articles d'opinion.
-2. Écris le script de la voix off en français, puis sa traduction anglaise phrase par phrase.
+2. Écris le script de la voix off en français{en_task}.
 
 RÈGLES DU SCRIPT
 - Total de la voix off (hook + toutes les phrases + outro) : entre {wmin} et {wmax} mots en français.
 - hook_fr : une seule phrase accrocheuse (≤ 12 mots).
 - Pour chaque actualité : 2 ou 3 phrases courtes (≤ 16 mots chacune) : ce qui s'est passé, puis pourquoi c'est important.
-- outro_fr : EXACTEMENT « {cta_fr} » (phrase fixe, identique chaque jour) ; outro_en : « {cta_en} ».
+- outro_fr : EXACTEMENT « {cta_fr} » (phrase fixe, identique chaque jour){en_outro}.
 - Style oral, simple, dynamique. Explique tout terme technique en quelques mots.
 - UNIQUEMENT des faits présents dans les articles fournis. N'invente aucun chiffre, date, nom ou citation.
   En cas de doute, omets le détail.
 - Écris les nombres comme ils doivent être prononcés naturellement par une voix de synthèse.
   Garde l'orthographe normale des sigles et noms (IA, LLM, OpenAI, ChatGPT) : la prononciation est gérée automatiquement.
 - headline_fr : titre à l'écran, 6 mots maximum.
-- sentences_en / hook_en / outro_en : traduction anglaise naturelle, MÊME NOMBRE de phrases que le français.
-- source : nom du média ; url : l'URL exacte de l'article utilisé.
+{en_rule}- source : nom du média ; url : l'URL exacte de l'article utilisé.
 - key_figure : LE chiffre clé de l'actualité s'il y en a un dans l'article (ex. {{"value": "83 $", "label": "prix de l'action"}},
   {{"value": "-40 %", "label": "de clics vers les sites"}}). value ≤ 14 caractères, label ≤ 30 caractères.
   Si l'article ne contient aucun chiffre marquant, mets null. N'invente jamais de chiffre.
@@ -43,16 +42,27 @@ RÈGLES DU SCRIPT
 Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
 {{
   "title_fr": "titre de l'épisode",
-  "hook_fr": "...", "hook_en": "...",
+  "hook_fr": "..."{en_hook},
   "stories": [
-    {{"headline_fr": "...", "sentences_fr": ["...", "..."], "sentences_en": ["...", "..."],
+    {{"headline_fr": "...", "sentences_fr": ["...", "..."]{en_sent},
       "source": "...", "url": "https://...",
       "key_figure": {{"value": "...", "label": "..."}} ou null, "broll_query_en": "..."}}
   ],
-  "outro_fr": "...", "outro_en": "...",
+  "outro_fr": "..."{en_out},
   "description": "description pour la publication (2-3 phrases en français)",
   "hashtags": ["#IA", "#AI", "..."]
 }}"""
+
+
+def _en_parts(cfg: dict) -> dict:
+    """Prompt fragments for the English translation — empty when subtitles.language is "fr"."""
+    if not needs_en(cfg):
+        return dict(en_task="", en_outro="", en_rule="", en_hook="", en_sent="", en_out="")
+    return dict(
+        en_task=", puis sa traduction anglaise phrase par phrase",
+        en_outro=" ; outro_en : « " + cfg["video"].get("cta_en", "") + " »",
+        en_rule="- sentences_en / hook_en / outro_en : traduction anglaise naturelle, MÊME NOMBRE de phrases que le français.\n",
+        en_hook=', "hook_en": "..."', en_sent=', "sentences_en": ["...", "..."]', en_out=', "outro_en": "..."')
 
 
 def _extract_json(text: str) -> dict:
@@ -108,7 +118,9 @@ def word_count(script: dict) -> int:
 
 def validate(script: dict, cfg: dict, candidate_urls: set[str] | None) -> list[str]:
     errs = []
-    for k in ("title_fr", "hook_fr", "hook_en", "stories", "outro_fr", "outro_en"):
+    en = needs_en(cfg)
+    required = ["title_fr", "hook_fr", "stories", "outro_fr"] + (["hook_en", "outro_en"] if en else [])
+    for k in required:
         if not script.get(k):
             errs.append(f"missing field {k}")
     if errs:
@@ -117,7 +129,9 @@ def validate(script: dict, cfg: dict, candidate_urls: set[str] | None) -> list[s
     if len(script["stories"]) < n_min:
         errs.append(f"only {len(script['stories'])} stories")
     for i, s in enumerate(script["stories"], 1):
-        if len(s.get("sentences_fr", [])) != len(s.get("sentences_en", [])) or not s.get("sentences_fr"):
+        if not s.get("sentences_fr"):
+            errs.append(f"story {i}: missing sentences_fr")
+        elif en and len(s["sentences_fr"]) != len(s.get("sentences_en", [])):
             errs.append(f"story {i}: FR/EN sentence count differs")
         if not str(s.get("url", "")).startswith("http"):
             errs.append(f"story {i}: missing url")
@@ -154,7 +168,7 @@ def write_script(cfg: dict, articles: list[dict], date_fr: str, shorter: bool = 
     for attempt in range(1, 4):
         prompt = PROMPT.format(date_fr=date_fr, articles=json.dumps(compact, ensure_ascii=False, indent=1),
                                n=n, wmin=wmin, wmax=wmax, extra=extra,
-                               cta_fr=cfg["video"].get("cta_fr", ""), cta_en=cfg["video"].get("cta_en", ""))
+                               cta_fr=cfg["video"].get("cta_fr", ""), **_en_parts(cfg))
         try:
             if lcfg["backend"] == "anthropic_api":
                 raw = _ask_api(prompt, lcfg["api_model"], lcfg["timeout_sec"])
@@ -165,7 +179,9 @@ def write_script(cfg: dict, articles: list[dict], date_fr: str, shorter: bool = 
                 raw = _ask_claude_cli(prompt, lcfg["timeout_sec"])
             script = _extract_json(raw)
             if cfg["video"].get("cta_fr"):  # fixed closing line, whatever the model wrote
-                script["outro_fr"], script["outro_en"] = cfg["video"]["cta_fr"], cfg["video"].get("cta_en", "")
+                script["outro_fr"] = cfg["video"]["cta_fr"]
+                if needs_en(cfg):
+                    script["outro_en"] = cfg["video"].get("cta_en", "")
         except Exception as e:
             last_err = str(e)
             log.warning("script attempt %d failed: %s", attempt, e)

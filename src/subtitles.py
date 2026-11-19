@@ -1,12 +1,19 @@
 """Step 4 — subtitles.
 
-Burned in: French karaoke — each word lights up exactly when it is spoken (edge-tts word timings).
-Also written: subtitles_fr.srt + subtitles_en.srt (for YouTube / TikTok upload).
-`subtitles.burn: en` in config.yaml switches the burned-in track back to English (estimated timing).
+`subtitles.language` in config.yaml (default "en"):
+  fr → burned-in French karaoke built from the exact words the voice speaks (hook_fr / sentences_fr /
+       outro_fr, edge-tts word timings) + subtitles_fr.srt. No English translation needed.
+  en → burned-in English karaoke (estimated timing) + subtitles_fr.srt and subtitles_en.srt.
 """
 from pathlib import Path
 
 from .tts import estimate_words
+from .util import subtitle_lang
+
+
+def srt_languages(cfg: dict) -> list[str]:
+    """Which subtitles_<lang>.srt files to write. French always exists (it is what the voice says)."""
+    return ["fr"] if subtitle_lang(cfg) == "fr" else ["fr", "en"]
 
 
 def _ass_color(hex_color: str) -> str:

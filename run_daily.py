@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""IA en 1 minute — daily AI news video (French voice, English subtitles).
+"""IA en 1 minute — daily AI news video (French voice, subtitles in subtitles.language).
 
   python run_daily.py                 full run for today
   python run_daily.py --dry-run       news + script only (no audio/video)
@@ -14,7 +14,8 @@ import traceback
 from pathlib import Path
 
 from src import broll, fetch, music, render, scriptgen, subtitles, tts, visuals
-from src.util import ROOT, french_date, load_config, load_env, log, now, read_json, write_json
+from src.util import (ROOT, french_date, load_config, load_env, log, now, read_json, subtitle_lang,
+                      write_json)
 
 
 def setup_logging(day: str):
@@ -50,10 +51,10 @@ def make_video(cfg, script: dict, outdir: Path, date_fr: str):
     work.mkdir(parents=True, exist_ok=True)
     apply_cta(cfg, script)
     voice, timeline, total = tts.build_voiceover(script, work, cfg)
-    cues = {lang: subtitles.build_cues(timeline, cfg, lang) for lang in ("fr", "en")}
+    cues = {lang: subtitles.build_cues(timeline, cfg, lang) for lang in subtitles.srt_languages(cfg)}
     for lang, c in cues.items():
         subtitles.write_srt(c, outdir / f"subtitles_{lang}.srt")
-    burn = cfg["subtitles"].get("burn", "fr")
+    burn = subtitle_lang(cfg)
     ass = work / f"subtitles_{burn}.ass"
     subtitles.write_ass(cues[burn], ass, cfg)
     layers = visuals.build_cards(cfg, script, date_fr, work)

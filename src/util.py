@@ -21,6 +21,19 @@ def load_config(path: Path | None = None) -> dict:
         return yaml.safe_load(f)
 
 
+def subtitle_lang(cfg: dict) -> str:
+    """subtitles.language: "en" (default) or "fr".
+    "fr" = subtitles use the exact French text the voice speaks, and no English translation is needed."""
+    lang = (cfg.get("subtitles") or {}).get("language", "en")
+    if lang not in ("fr", "en"):
+        raise ValueError(f'subtitles.language must be "fr" or "en", got {lang!r}')
+    return lang
+
+
+def needs_en(cfg: dict) -> bool:
+    return subtitle_lang(cfg) == "en"
+
+
 def load_env():
     env = ROOT / ".env"
     if env.exists():

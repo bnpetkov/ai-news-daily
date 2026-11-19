@@ -91,7 +91,10 @@ video:
   music_lufs: -28                    # constant, subtle bed (voice is -14 LUFS → music 14 LU below)
 
 subtitles:
-  burn: fr                           # burned-in karaoke track: fr (exact word timing) | en
+  # "fr" = burned-in French karaoke = the exact words the voice speaks (hook_fr / sentences_fr / outro_fr),
+  #        no English translation is written or required ; only subtitles_fr.srt
+  # "en" = burned-in English (estimated timing) + subtitles_fr.srt and subtitles_en.srt (default)
+  language: en
   font: Inter
   size: 62
   margin_v: 390                      # distance from bottom (keeps clear of TikTok/Reels buttons + key figure)

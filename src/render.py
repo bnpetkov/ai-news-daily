@@ -2,11 +2,13 @@
 
 Layers (bottom → top): animated gradient · B-roll (optional) · drifting particles ·
 title cards (cross-fade + eased slide between scenes) · animated key figures · light sweep at
-each scene change · gradient progress bar · French karaoke subtitles.
+each scene change · avatar presenter (optional, src/avatar.py) · gradient progress bar · karaoke subtitles.
 Audio: voice (-14 LUFS) + constant subtle music bed (video.music_lufs, default -28 LUFS).
 """
+import time
 from pathlib import Path
 
+from . import avatar as avatar_mod
 from .util import ROOT, log, run
 
 FADE = 0.3
@@ -32,7 +34,7 @@ def _esc(p: Path) -> str:
 
 
 def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, out: Path,
-           music: Path | None = None, broll: dict | None = None):
+           music: Path | None = None, broll: dict | None = None, avatar: dict | None = None):
     v = cfg["video"]
     W, H, fps = v["width"], v["height"], v["fps"]
     cols = v["colors"]["bg"]
@@ -113,6 +115,37 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
             f.append(f"[{k}:v]format=rgba,setpts=PTS-STARTPTS+{t0:.3f}/TB[sw{k}]")
             overlay(f"sw{k}", t0, t0 + SWEEP, x=f"'-w+(W+w)*(t-{t0:.3f})/{SWEEP:.3f}'")
 
+    # avatar presenter: circle cut-out over a voice-driven glow ring, slow breathing zoom;
+    # big + centred during the hook, then glides to the bottom-centre (subtitles sit above it)
+    av = cfg.get("_avatar")
+    if av and avatar:
+        S, R, P = av["S"], av["R"], av["P"]
+        k = add("-framerate", str(fps), "-i", str(avatar["ring"]))
+        f.append(f"[{k}:v]format=rgba[avr]")
+        if av["is_video"]:  # looping video → circle via alpha mask + outline
+            k = add("-stream_loop", "-1", "-t", f"{total:.3f}", "-i", str(av["file"]))
+            f.append(f"[{k}:v]fps={fps},scale={S}:{S}:force_original_aspect_ratio=increase,crop={S}:{S},"
+                     f"format=rgba[avv]")
+            km = add("-loop", "1", "-framerate", str(fps), "-t", f"{total:.3f}", "-i", str(avatar["mask"]))
+            kb = add("-loop", "1", "-framerate", str(fps), "-t", f"{total:.3f}", "-i", str(avatar["border"]))
+            f.append(f"[{km}:v]format=gray[avm]")
+            f.append(f"[{kb}:v]format=rgba[avb]")
+            f.append("[avv][avm]alphamerge[ava]")
+            f.append("[ava][avb]overlay=0:0:format=rgb[avc]")
+        else:
+            k = add("-loop", "1", "-framerate", str(fps), "-t", f"{total:.3f}", "-i", str(avatar["cutout"]))
+            f.append(f"[{k}:v]format=rgba[avc]")
+        hook_end = spans[0][2] if spans and spans[0][0] == "hook" else 0.0
+        t0, mv, hs = hook_end - 0.1, avatar_mod.MOVE, avatar_mod.HOOK_SCALE
+        p_ = f"clip((t-{t0:.3f})/{mv},0,1)"
+        e = f"(({p_})*({p_})*(3-2*({p_})))"  # smoothstep 0 → 1
+        z = f"(1+{avatar_mod.BREATH}*sin(2*PI*t/{avatar_mod.BREATH_PERIOD}))*({hs}+{1 - hs:.3f}*{e})"
+        f.append(f"[avr][avc]overlay={R}:{R}:format=rgb:shortest=1,format=rgba,"
+                 f"fade=t=in:st=0:d={FADE}:alpha=1,"
+                 f"scale=w='trunc({P}*{z}/2)*2':h='trunc({P}*{z}/2)*2':eval=frame[avf]")
+        overlay("avf", 0, total, x=f"'{av['cx']:.1f}-w/2'",
+                y=f"'{av['hook_cy']:.1f}+{av['cy'] - av['hook_cy']:.1f}*{e}-h/2'")
+
     # progress bar: faint track + gradient fill sliding in from the left, glowing head = "now"
     f.append(f"[{last}]drawbox=x=0:y=0:w=iw:h=10:color=white@0.14:t=fill[pbt]")
     last = "pbt"
@@ -140,10 +173,12 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
            "-map", "[vout]", "-map", amap, "-t", f"{total:.3f}",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", str(v["crf"]), "-pix_fmt", "yuv420p",
            "-r", str(fps), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
-    log.info("rendering %s (%.1fs, %d sections, %d b-roll, music: %s)",
+    log.info("rendering %s (%.1fs, %d sections, %d b-roll, music: %s, avatar: %s)",
              out.name, total, len(spans), len(broll),
-             f"{v.get('music_lufs', -28)} LUFS" if music else "no")
+             f"{v.get('music_lufs', -28)} LUFS" if music else "no", "yes" if (av and avatar) else "no")
+    t_start = time.monotonic()
     run(cmd)
+    log.info("ffmpeg render took %.1fs", time.monotonic() - t_start)
 
 
 def thumbnail(video: Path, out: Path, at: float = 1.2):

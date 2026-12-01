@@ -52,6 +52,16 @@ def setup_paths(cfg: dict, config_path: Path) -> dict:
     return cfg["_paths"]
 
 
+def fixed_outro(cfg: dict) -> tuple[str, str] | None:
+    """The closing line spoken in every episode: video.cta_fr + optional video.outro_end_fr
+    (e.g. "Parlez-en à votre médecin."). None when no cta_fr is configured."""
+    v = cfg["video"]
+    if not v.get("cta_fr"):
+        return None
+    join = lambda *p: " ".join(x.strip() for x in p if x and x.strip())
+    return join(v["cta_fr"], v.get("outro_end_fr")), join(v.get("cta_en", ""), v.get("outro_end_en"))
+
+
 def subtitle_lang(cfg: dict) -> str:
     """subtitles.language: "en" (default) or "fr".
     "fr" = subtitles use the exact French text the voice speaks, and no English translation is needed."""

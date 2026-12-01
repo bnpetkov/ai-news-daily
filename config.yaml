@@ -90,6 +90,13 @@ video:
   music: auto
   music_lufs: -28                    # constant, subtle bed (voice is -14 LUFS → music 14 LU below)
 
+# ── Avatar presenter (no lip-sync) ───────────────────────────
+avatar:
+  enabled: true
+  file: assets/avatar.png            # png/jpg (cut into a circle) or .mp4 (looped) ; missing file → no avatar
+  size: 420                          # circle diameter in px (bigger ×1.15 on the hook)
+  position: bottom-center            # subtitles move just above it
+
 subtitles:
   # "fr" = burned-in French karaoke = the exact words the voice speaks (hook_fr / sentences_fr / outro_fr),
   #        no English translation is written or required ; only subtitles_fr.srt

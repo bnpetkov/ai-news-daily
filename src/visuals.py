@@ -72,6 +72,9 @@ def _center(draw, y, text, font, fill, W):
     draw.text(((W - w) / 2, y), text, font=font, fill=fill)
 
 
+HOOK_SHIFT_AVATAR = -330  # hook title block moves up when the avatar is on (see src/avatar.py)
+
+
 def _brand(draw, cfg):
     c = cfg["video"]["colors"]
     _pill(draw, 70, 175, cfg["video"]["brand"], _font("Bold", 34), _rgb(c["text"]), _rgb(c["accent"], 230))
@@ -81,17 +84,20 @@ def hook_card(cfg, date_fr: str, n_stories: int, path: Path):
     v, c = cfg["video"], cfg["video"]["colors"]
     W, H = v["width"], v["height"]
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    _glow(img, (W * 0.25, H * 0.33), 330, c["accent"])
-    _glow(img, (W * 0.8, H * 0.5), 280, c["accent2"], alpha=80)
+    # with the avatar the title block moves up: the big avatar sits under it during the hook
+    dy = HOOK_SHIFT_AVATAR if cfg.get("_avatar") else 0
+    _glow(img, (W * 0.25, H * 0.33 + dy), 330, c["accent"])
+    _glow(img, (W * 0.8, H * 0.5 + dy), 280, c["accent2"], alpha=80)
     d = ImageDraw.Draw(img)
-    _pill(d, W / 2, 470, date_fr.capitalize(), _font("SemiBold", 40), _rgb(c["text"]),
+    _pill(d, W / 2, 470 + dy, date_fr.capitalize(), _font("SemiBold", 40), _rgb(c["text"]),
           (255, 255, 255, 40), anchor="c")
     words = v["brand"].split()
     split = max(1, len(words) - 2)
     l1, l2 = " ".join(words[:split]), " ".join(words[split:])
-    _center(d, 620, l1, _font("Black", 190), _rgb(c["text"]), W)
-    _center(d, 830, l2, _font("Black", 190), _rgb(c["accent2"]), W)
-    _center(d, 1090, f"{n_stories} actus IA à ne pas rater", _font("SemiBold", 56), _rgb(c["muted"]), W)
+    _center(d, 620 + dy, l1, _font("Black", 190), _rgb(c["text"]), W)
+    _center(d, 830 + dy, l2, _font("Black", 190), _rgb(c["accent2"]), W)
+    tagline = v.get("hook_tagline", "{n} actus IA à ne pas rater").format(n=n_stories)
+    _center(d, 1090 + dy, tagline, _font("SemiBold", 56), _rgb(c["muted"]), W)
     img.save(path)
 
 
@@ -103,23 +109,26 @@ def story_card(cfg, idx: int, total: int, headline: str, source: str, path: Path
     _glow(img, (W * (0.85 if idx % 2 else 0.15), H * 0.62), 240, c["accent2"], alpha=70)
     d = ImageDraw.Draw(img)
     _brand(d, cfg)
+    # compact layout with the avatar: everything a bit higher so the key figure ends above the
+    # subtitles, which sit right above the avatar
+    compact = bool(cfg.get("_avatar"))
+    num_y, top, box_pad, pill_gap = (215, 450, 70, 18) if compact else (270, 540, 90, 30)
     num_f = _font("Black", 190)
-    d.text((70, 270), f"{idx:02d}", font=num_f, fill=_rgb(c["accent2"]))
+    d.text((70, num_y), f"{idx:02d}", font=num_f, fill=_rgb(c["accent2"]))
     nw = d.textlength(f"{idx:02d}", font=num_f)
-    d.text((70 + nw + 18, 385), f"/ {total:02d}", font=_font("Bold", 58), fill=_rgb(c["muted"], 200))
+    d.text((70 + nw + 18, num_y + 115), f"/ {total:02d}", font=_font("Bold", 58), fill=_rgb(c["muted"], 200))
     # headline card
     f, lines = _fit(d, headline, "ExtraBold", W - 2 * 110, 3, 100, 64)
     asc, desc = f.getmetrics()
     lh = int((asc + desc) * 1.08)
-    top = 540
-    box_h = lh * len(lines) + 90
+    box_h = lh * len(lines) + box_pad
     d.rounded_rectangle((60, top, W - 60, top + box_h), radius=44, fill=(10, 12, 35, 150),
                         outline=_rgb(c["accent"], 160), width=3)
-    y = top + 45
+    y = top + box_pad // 2
     for line in lines:
         d.text((110, y), line, font=f, fill=_rgb(c["text"]))
         y += lh
-    bottom = _pill(d, 60, top + box_h + 30, f"Source : {source}", _font("SemiBold", 38), _rgb(c["muted"]),
+    bottom = _pill(d, 60, top + box_h + pill_gap, f"Source : {source}", _font("SemiBold", 38), _rgb(c["muted"]),
                    (255, 255, 255, 34))
     img.save(path)
     return int(bottom)
@@ -225,7 +234,7 @@ def outro_card(cfg, path: Path):
     _center(d, 500, head, _font("Black", 140), _rgb(c["text"]), W)
     if rest:
         rest = "pour " + rest
-        cut = rest.find(" de l'")
+        cut = rest.find(" de ")  # "…rater de" / "l'IA en 1 minute !" or "la santé en 1 minute !"
         l1, l2 = (rest[:cut + 3], rest[cut + 4:]) if cut > 0 else (rest, "")
         _center(d, 700, l1, _font("SemiBold", 62), _rgb(c["muted"]), W)
         if l2:
@@ -233,7 +242,12 @@ def outro_card(cfg, path: Path):
             _center(d, 790, lines[0], f, _rgb(c["accent2"]), W)
     _pill(d, W / 2, 960, v["handle"], _font("Bold", 56), _rgb(c["text"]), _rgb(c["accent"], 235),
           pad_x=44, pad_y=22, anchor="c")
-    _center(d, 1130, "▶  À demain !", _font("Bold", 50), _rgb(c["text"], 200), W)
+    y = 1130
+    if v.get("outro_end_fr"):  # e.g. "Parlez-en à votre médecin." (also spoken, see util.fixed_outro)
+        f, lines = _fit(d, v["outro_end_fr"], "SemiBold", W - 140, 1, 50, 36)
+        _center(d, 1090, lines[0], f, _rgb(c["muted"]), W)
+        y = 1185
+    _center(d, y, "▶  À demain !", _font("Bold", 50), _rgb(c["text"], 200), W)
     img.save(path)
 
 
@@ -291,7 +305,7 @@ def build_cards(cfg, script: dict, date_fr: str, workdir: Path) -> dict:
         if isinstance(kf, dict) and kf.get("value"):
             pat, n, _ = figure_frames(cfg, str(kf["value"]), str(kf.get("label", "")),
                                       workdir / f"fig{i}", cfg["video"]["fps"])
-            figures[f"story{i}"] = (pat, n, bottom + 20)
+            figures[f"story{i}"] = (pat, n, bottom + (0 if cfg.get("_avatar") else 20))
     p = workdir / "card_outro.png"
     outro_card(cfg, p)
     cards["outro"] = p

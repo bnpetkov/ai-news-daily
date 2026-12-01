@@ -44,6 +44,7 @@ cd ~/ai-news-daily
 .venv/bin/python run_daily.py --dry-run    # само новини + сценарий
 .venv/bin/python run_daily.py --force      # прави днешното видео наново
 .venv/bin/python run_daily.py --from-script output/2026-11-20/script.json   # рендер от готов/редактиран сценарий
+.venv/bin/python run_daily.py --from-script output/2026-11-20/script.json --reuse-voice   # само нов рендер: същият глас (_work/voice.wav + timeline.json), без LLM и TTS
 systemctl --user list-timers ia1minute.timer   # кога е следващото пускане
 journalctl --user -u ia1minute -n 50           # лог от последното пускане
 ```
@@ -58,10 +59,15 @@ journalctl --user -u ia1minute -n 50           # лог от последнот�
 - `pronunciation_fr.yaml` — речник за произношение на гласа (добавяй свободно; `tts.pronunciation: false` го изключва)
 - `subtitles.language` — `en` (по подразбиране: вградени английски субтитри с приблизителни времена + `subtitles_fr.srt` и `subtitles_en.srt`) или `fr` (вградени френски караоке субтитри дума по дума с гласа, само `subtitles_fr.srt`; сценарият е без английски превод)
 - `video.colors` — цветовете
+- `avatar` — аватар-водещ (без движение на устата): `enabled`, `file` (png/jpg се изрязва в кръг; `.mp4` се зацикля; по подразбиране `assets/avatar.png` — ако липсва, видеото е без аватар), `size` (420 px), `position` (`bottom-center`). На hook е по-голям и в центъра, после слиза долу; светещият пръстен пулсира според силата на гласа. Субтитрите се местят точно над аватара, а картите на новините стават малко по-компактни.
 - `video.music` — `auto` = всеки ден се генерира оригинална фонова музика (без авторски права); `""` = без музика; или път до твой файл. `video.music_lufs` (−28) е силата ѝ — постоянна, под гласа (−14)
 - **B-roll видеа:** вземи безплатен ключ от https://www.pexels.com/api/ и го сложи в `.env` като `PEXELS_API_KEY=...`. Тогава зад всяка новина ще има кратко стоково видео. Без ключ се ползва анимираният фон.
 - `llm.backend` — `claude_cli` (по подразбиране) или `anthropic_api` (с ключ в `.env`)
 - **Друга тема / канал:** копирай `config.yaml` (напр. `sante.yaml`), добави ключ `theme: sante` и пускай с `python run_daily.py --config sante.yaml`. Тогава файловете отиват в `output/sante/ГГГГ-ММ-ДД/`, `data/history-sante.json` и `logs/sante-ГГГГ-ММ-ДД.log`. Без `--config` (т.е. `config.yaml`) пътищата са както досега.
+- `news.max_per_source` — най-много N кандидата от един източник (по подразбиране без ограничение)
+- `llm.prompt_profile` — `ia` (по подразбиране) или `sante`: редакционните правила на сценария (`sante` = само изследвания/здравни власти, без медицински съвети, без сензационни думи)
+- `video.hook_tagline` — текстът под името на първата карта, `{n}` = броят новини (по подразбиране `{n} actus IA à ne pas rater`)
+- `video.outro_end_fr` / `outro_end_en` — по желание: изречение след `cta_fr`, изговаря се и се показва на финалната карта (в `sante.yaml`: „Parlez-en à votre médecin.“)
 
 ## Бележка за Claude Code на сървъра
 Ако нещо не работи, кажи на Claude Code: *„Прочети README.md и логовете в `logs/` на ai-news-daily и оправи проблема“.*

@@ -7,6 +7,8 @@
   python run_daily.py --from-script output/2026-11-20/script.json   render from an existing script
   python run_daily.py --config sante.yaml   another theme → output/<theme>/, data/history-<theme>.json,
                                             logs/<theme>-<day>.log  (theme = "theme" key of that config)
+  python run_daily.py --from-script output/X/script.json --reuse-voice   re-render only: keep the existing
+                                            _work/voice.wav + timeline.json (no LLM, no TTS)
 """
 import argparse
 import logging
@@ -15,9 +17,9 @@ import sys
 import traceback
 from pathlib import Path
 
-from src import broll, fetch, music, render, scriptgen, subtitles, tts, visuals
-from src.util import (ROOT, french_date, load_config, load_env, log, now, read_json, resolve_config,
-                      setup_paths, subtitle_lang, write_json)
+from src import avatar, broll, fetch, music, render, scriptgen, subtitles, tts, visuals
+from src.util import (ROOT, duration, fixed_outro, french_date, load_config, load_env, log, now, read_json,
+                      resolve_config, setup_paths, subtitle_lang, write_json)
 
 
 def setup_logging(day: str, prefix: str = ""):
@@ -42,25 +44,36 @@ def publish_text(script: dict) -> str:
 
 def apply_cta(cfg, script: dict):
     """Same closing line in every episode, whatever the LLM wrote."""
-    v = cfg["video"]
-    if v.get("cta_fr"):
-        script["outro_fr"] = v["cta_fr"]
-        script["outro_en"] = v.get("cta_en", script.get("outro_en", ""))
+    outro = fixed_outro(cfg)
+    if outro:
+        script["outro_fr"] = outro[0]
+        script["outro_en"] = outro[1] or script.get("outro_en", "")
 
 
-def make_video(cfg, script: dict, outdir: Path, date_fr: str):
+def make_video(cfg, script: dict, outdir: Path, date_fr: str, reuse_voice: bool = False):
     work = outdir / "_work"
     work.mkdir(parents=True, exist_ok=True)
     apply_cta(cfg, script)
-    voice, timeline, total = tts.build_voiceover(script, work, cfg)
+    if reuse_voice:
+        voice, tl = work / "voice.wav", outdir / "timeline.json"
+        if not (voice.exists() and tl.exists()):
+            raise FileNotFoundError(f"--reuse-voice needs {voice} and {tl}")
+        timeline = read_json(tl)
+        total = max(timeline[-1]["end"] + 0.6, duration(voice))
+        log.info("reusing voice-over %s (%.1fs) — no TTS", voice, total)
+    else:
+        voice, timeline, total = tts.build_voiceover(script, work, cfg)
+    spans = render.section_spans(timeline, total)
+    hook_end = spans[0][2] if spans and spans[0][0] == "hook" else 0.0
     cues = {lang: subtitles.build_cues(timeline, cfg, lang) for lang in subtitles.srt_languages(cfg)}
     for lang, c in cues.items():
         subtitles.write_srt(c, outdir / f"subtitles_{lang}.srt")
     burn = subtitle_lang(cfg)
     ass = work / f"subtitles_{burn}.ass"
-    subtitles.write_ass(cues[burn], ass, cfg)
+    subtitles.write_ass(cues[burn], ass, cfg, hook_end=hook_end)
     layers = visuals.build_cards(cfg, script, date_fr, work)
-    clips = broll.fetch_all(script, render.section_spans(timeline, total), work)
+    clips = broll.fetch_all(script, spans, work)
+    avatar_files = avatar.build(cfg, voice, total, work) if cfg.get("_avatar") else None
     mus = None
     m = cfg["video"].get("music", "auto")
     if m == "auto":
@@ -68,7 +81,7 @@ def make_video(cfg, script: dict, outdir: Path, date_fr: str):
     elif m:
         mus = ROOT / m
     video = outdir / "video.mp4"
-    render.render(cfg, layers, timeline, total, voice, ass, video, music=mus, broll=clips)
+    render.render(cfg, layers, timeline, total, voice, ass, video, music=mus, broll=clips, avatar=avatar_files)
     script["_broll_used"] = bool(clips)
     render.thumbnail(video, outdir / "thumbnail.png")
     write_json(outdir / "timeline.json", timeline)
@@ -84,6 +97,8 @@ def main():
                     help="override llm.backend for this run (e.g. to compare with --dry-run)")
     ap.add_argument("--config", type=Path, help="config file (default: config.yaml)")
     ap.add_argument("--keep-work", action="store_true", help="keep intermediate files")
+    ap.add_argument("--reuse-voice", action="store_true",
+                    help="with --from-script: reuse _work/voice.wav + timeline.json next to the script (no TTS)")
     args = ap.parse_args()
 
     load_env()
@@ -98,6 +113,9 @@ def main():
     setup_logging(day, paths["log_prefix"])
     if paths["theme"]:
         log.info("theme %s (config %s)", paths["theme"], config_path)
+    if args.reuse_voice and not args.from_script:
+        ap.error("--reuse-voice only works with --from-script")
+    avatar.setup(cfg)
     outdir = paths["output"] / day
 
     if (outdir / "video.mp4").exists() and not (args.force or args.dry_run or args.from_script):
@@ -138,7 +156,7 @@ def main():
                 return 0
 
         try:
-            video, total = make_video(cfg, script, outdir, date_fr)
+            video, total = make_video(cfg, script, outdir, date_fr, reuse_voice=args.reuse_voice)
         except tts.TooLong as e:
             if args.from_script:
                 raise

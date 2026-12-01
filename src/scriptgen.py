@@ -6,7 +6,7 @@ import subprocess
 
 import requests
 
-from .util import log, needs_en
+from .util import fixed_outro, log, needs_en
 
 PROMPT = """Tu es le rédacteur en chef de « IA en 1 minute », une vidéo verticale quotidienne
 (TikTok / YouTube Shorts / Reels) qui résume les actualités de l'intelligence artificielle.
@@ -54,13 +54,80 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
 }}"""
 
 
+PROMPT_SANTE = """Tu es le rédacteur en chef de « Santé en 1 minute », une vidéo verticale quotidienne
+(TikTok / YouTube Shorts / Reels) qui résume les actualités santé et médecine pour le grand public.
+Date du jour : {date_fr}.
+
+Voici les articles candidats (JSON). Ce sont tes SEULES sources :
+{articles}
+
+TÂCHE
+1. Choisis les {n} actualités les plus intéressantes pour un large public francophone.
+   UNIQUEMENT des actualités issues de recherches scientifiques (études publiées), d'autorités de santé
+   (OMS, ministères, agences sanitaires, Inserm, NIH, NHS…) ou de recommandations officielles.
+   Exclus les faits divers, la politique hospitalière, les témoignages, les promotions et les articles d'opinion.
+   Varie les sujets (ex. : alimentation, sommeil, cœur, cerveau, maladies, prévention, santé publique).
+2. Écris le script de la voix off en français{en_task}.
+
+RÈGLES DU SCRIPT
+- Total de la voix off (hook + toutes les phrases + outro) : entre {wmin} et {wmax} mots en français.
+- hook_fr : une seule phrase accrocheuse (≤ 12 mots), par exemple « Trois infos santé à connaître aujourd'hui ! ».
+- Pour chaque actualité : 2 ou 3 phrases courtes (≤ 16 mots chacune) : ce qui a été trouvé ou décidé, puis pourquoi c'est important.
+- outro_fr : EXACTEMENT « {cta_fr} » (phrase fixe, identique chaque jour){en_outro}.
+- Style oral, simple, calme et précis. Explique tout terme médical en quelques mots.
+- AUCUN conseil médical personnel : pas de dosage, pas de traitement à suivre, jamais « soignez-vous avec… »,
+  « prenez… » ou « arrêtez… ». Tu informes, tu ne prescris pas.
+- Indique toujours la nature et les limites de la preuve : « selon une étude », « chez la souris »,
+  « étude préliminaire », « sur un petit groupe de patients »… quand c'est le cas.
+  Ne présente jamais une corrélation comme une cause.
+- AUCUN mot sensationnaliste : pas de « miracle », « révolutionnaire », « guérit », « incroyable », « choc ».
+- UNIQUEMENT des faits présents dans les articles fournis. N'invente aucun chiffre, date, nom ou citation.
+  En cas de doute, omets le détail.
+- Écris les nombres comme ils doivent être prononcés naturellement par une voix de synthèse.
+  Garde l'orthographe normale des sigles et noms (OMS, Inserm, NIH) : la prononciation est gérée automatiquement.
+- headline_fr : titre à l'écran, 6 mots maximum, factuel.
+{en_rule}- source : nom du média ; url : l'URL exacte de l'article utilisé.
+- key_figure : LE chiffre clé de l'actualité s'il y en a un dans l'article (ex. {{"value": "-20 %", "label": "de risque cardiaque"}},
+  {{"value": "12 000", "label": "participants à l'étude"}}). value ≤ 14 caractères, label ≤ 30 caractères.
+  Si l'article ne contient aucun chiffre marquant, mets null. N'invente jamais de chiffre.
+- broll_query_en : 2 à 4 mots anglais décrivant une vidéo d'illustration générique (banque d'images), sans marque
+  ni personne célèbre, ni image choquante (ex. "scientist microscope lab", "healthy breakfast table", "person sleeping bed").
+{extra}
+Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
+{{
+  "title_fr": "titre de l'épisode",
+  "hook_fr": "..."{en_hook},
+  "stories": [
+    {{"headline_fr": "...", "sentences_fr": ["...", "..."]{en_sent},
+      "source": "...", "url": "https://...",
+      "key_figure": {{"value": "...", "label": "..."}} ou null, "broll_query_en": "..."}}
+  ],
+  "outro_fr": "..."{en_out},
+  "description": "description pour la publication (2-3 phrases en français, sans conseil médical)",
+  "hashtags": ["#santé", "#science", "..."]
+}}"""
+
+PROMPTS = {"ia": PROMPT, "sante": PROMPT_SANTE}
+
+# llm.prompt_profile: sante — words that make a health video sound like clickbait / false promises
+SANTE_BANNED = re.compile(r"\b(miracles?|miraculeu\w*|révolutionnaires?|guérit|guérissent)\b",
+                          re.IGNORECASE)
+
+
+def prompt_profile(cfg: dict) -> str:
+    name = cfg["llm"].get("prompt_profile", "ia")
+    if name not in PROMPTS:
+        raise ValueError(f"llm.prompt_profile must be one of {sorted(PROMPTS)}, got {name!r}")
+    return name
+
+
 def _en_parts(cfg: dict) -> dict:
     """Prompt fragments for the English translation — empty when subtitles.language is "fr"."""
     if not needs_en(cfg):
         return dict(en_task="", en_outro="", en_rule="", en_hook="", en_sent="", en_out="")
     return dict(
         en_task=", puis sa traduction anglaise phrase par phrase",
-        en_outro=" ; outro_en : « " + cfg["video"].get("cta_en", "") + " »",
+        en_outro=" ; outro_en : « " + (fixed_outro(cfg) or ("", ""))[1] + " »",
         en_rule="- sentences_en / hook_en / outro_en : traduction anglaise naturelle, MÊME NOMBRE de phrases que le français.\n",
         en_hook=', "hook_en": "..."', en_sent=', "sentences_en": ["...", "..."]', en_out=', "outro_en": "..."')
 
@@ -143,6 +210,13 @@ def validate(script: dict, cfg: dict, candidate_urls: set[str] | None) -> list[s
         if kf is not None and (not isinstance(kf, dict) or not kf.get("value")
                                or len(str(kf["value"])) > 16 or len(str(kf.get("label", ""))) > 34):
             errs.append(f"story {i}: key_figure must be null or {{value ≤14 chars, label ≤30 chars}}")
+    if prompt_profile(cfg) == "sante":
+        texts = [script["hook_fr"], script.get("title_fr", ""), script.get("description", "")]
+        for s in script["stories"]:
+            texts += [s.get("headline_fr", "")] + s.get("sentences_fr", [])
+        bad = sorted({m.group(0).lower() for t in texts for m in SANTE_BANNED.finditer(t)})
+        if bad:
+            errs.append(f"sensational words not allowed: {', '.join(bad)}")
     wc = word_count(script)
     lo, hi = cfg["llm"]["words_min"], cfg["llm"]["words_max"]
     if not lo <= wc <= hi:
@@ -166,9 +240,9 @@ def write_script(cfg: dict, articles: list[dict], date_fr: str, shorter: bool = 
     urls = {a["url"] for a in articles}
     last_err = None
     for attempt in range(1, 4):
-        prompt = PROMPT.format(date_fr=date_fr, articles=json.dumps(compact, ensure_ascii=False, indent=1),
+        prompt = PROMPTS[prompt_profile(cfg)].format(date_fr=date_fr, articles=json.dumps(compact, ensure_ascii=False, indent=1),
                                n=n, wmin=wmin, wmax=wmax, extra=extra,
-                               cta_fr=cfg["video"].get("cta_fr", ""), **_en_parts(cfg))
+                               cta_fr=(fixed_outro(cfg) or ("", ""))[0], **_en_parts(cfg))
         try:
             if lcfg["backend"] == "anthropic_api":
                 raw = _ask_api(prompt, lcfg["api_model"], lcfg["timeout_sec"])
@@ -178,10 +252,11 @@ def write_script(cfg: dict, articles: list[dict], date_fr: str, shorter: bool = 
             else:
                 raw = _ask_claude_cli(prompt, lcfg["timeout_sec"])
             script = _extract_json(raw)
-            if cfg["video"].get("cta_fr"):  # fixed closing line, whatever the model wrote
-                script["outro_fr"] = cfg["video"]["cta_fr"]
+            outro = fixed_outro(cfg)
+            if outro:  # fixed closing line, whatever the model wrote
+                script["outro_fr"] = outro[0]
                 if needs_en(cfg):
-                    script["outro_en"] = cfg["video"].get("cta_en", "")
+                    script["outro_en"] = outro[1]
         except Exception as e:
             last_err = str(e)
             log.warning("script attempt %d failed: %s", attempt, e)

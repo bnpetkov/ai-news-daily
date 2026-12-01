@@ -182,6 +182,14 @@ def collect(cfg: dict) -> list[dict]:
              and not any(SequenceMatcher(None, _key(i["title"]), t).ratio() > 0.72 for t in used_titles)]
     # More sources covering a story + HN points = more important
     fresh.sort(key=lambda x: (len(x["also"]) * 50 + x["score"], x["published"]), reverse=True)
+    cap = cfg["news"].get("max_per_source")  # e.g. 8 → one busy feed cannot fill all the candidates
+    if cap:
+        per, capped = {}, []
+        for it in fresh:
+            per[it["source"]] = per.get(it["source"], 0) + 1
+            if per[it["source"]] <= cap:
+                capped.append(it)
+        fresh = capped
     out = fresh[: cfg["news"]["max_candidates"]]
     for it in out:
         if len(it["summary"]) < 80:

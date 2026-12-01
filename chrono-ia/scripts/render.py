@@ -58,11 +58,12 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
     f = [f"[{bg}:v]format=yuv420p,vignette=PI/5[L0]"]
     last = "L0"
 
-    def overlay(src_label, a, b, x="0", y="0"):
+    def overlay(src_label, a, b, x="0", y="0", enable=None):
         nonlocal last
         out_l = f"L{len(f)}"
+        en = enable or f"between(t,{a:.3f},{b:.3f})"
         f.append(f"[{last}][{src_label}]overlay=x={x}:y={y}:eof_action=pass:"
-                 f"enable='between(t,{a:.3f},{b:.3f})'[{out_l}]")
+                 f"enable='{en}'[{out_l}]")
         last = out_l
 
     # B-roll behind each story (darkened so text stays readable)
@@ -121,100 +122,44 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
     av = cfg.get("_avatar")
     if av and avatar:
         S, R, P = av["S"], av["R"], av["P"]
-        accent = cfg["video"]["colors"]["accent"]
-        accent2 = cfg["video"]["colors"]["accent2"]
 
         # Build enable timestamps based on section spans
-        # Avatar appears: hook intro (first 2-3s), then at each story transition/outro
-        # We'll use enable strings that reference section boundaries
+        # Avatar appears: hook intro (first 3s), then at each story transition/outro (1s each)
+        # Build the enable string for when avatar should be visible
+        # (don't name a loop var `idx` here: add() relies on it as the ffmpeg input counter)
+        enable_parts = []
 
-        # First, determine section boundaries
-        section_times = []
-        for idx, (sname, sa, sb) in enumerate(spans):
-            section_times.append((sa, sb, sname))
-
-        # For each section, create an overlay that appears during that section
-        # but only for avatar sections (hook + stories + outro)
-        # We build one overlay per avatar appearance
-
-        # Hook section (first span if it's "hook")
-        hook_section = None
-        for sa, sb, sname in section_times:
+        # Hook section: show for first 3 seconds
+        for sname, sa, sb in spans:
             if sname == "hook":
-                hook_section = (sa, sb)
+                hook_end = min(sa + 3.0, sb)
+                if hook_end > sa:
+                    enable_parts.append(f"between(t,{sa:.3f},{hook_end:.3f})")
                 break
 
-        # Build avatar overlays for each relevant section
-        avatar_overlay_parts = []
-
-        if hook_section:
-            hook_sa, hook_sb = hook_section
-            # Avatar during hook: use enable='between(t,{hook_sa},{hook_sb})'
-            # But we want it only at the very beginning, so limit to first ~3s
-            hook_enable = f"between(t,{hook_sa:.3f},{min(hook_sa + 3.0, hook_sb:.3f)})"
-            k = add("-loop", "1", "-framerate", str(fps), "-t", f"{total:.3f}", "-i", str(avatar["cutout"]))
-            f.append(f"[{k}:v]format=rgba")
-            # Apply enable and basic positioning for hook
-            avatar_overlay_parts.append(f"[{k}:v]enable='{hook_enable}'")
-
-        # Story sections and outro - avatar re-appears at transitions
-        # We'll add avatar overlay for each story/outro span with a brief appearance
-        for si, (sname, sa, sb) in enumerate(section_times):
-            if sname in ("hook", "story", "outro"):
-                # Avatar appears briefly at the start of each section
-                # Duration: 1 second at the beginning of each section
+        # Story sections and outro: show for 1s at start of each
+        for si, (sname, sa, sb) in enumerate(spans):
+            if sname.startswith("story") or sname == "outro":  # sections are story1, story2, …
                 app_dur = 1.0
-                if si < len(section_times) - 1:
-                    next_sa = section_times[si + 1][0]
-                else:
-                    next_sa = total
-
-                # Start avatar app at section start, end 1s later or at section start of next
+                next_sa = spans[si + 1][1] if si < len(spans) - 1 else total
                 app_end = min(sa + app_dur, next_sa)
+                if app_end > sa:
+                    enable_parts.append(f"between(t,{sa:.3f},{app_end:.3f})")
 
-                if app_end > sa:  # only if there's time
-                    app_enable = f"between(t,{sa:.3f},{app_end:.3f})"
-                    k = add("-loop", "1", "-framerate", str(fps), "-t", f"{app_dur:.3f}", "-i", str(avatar["cutout"]))
-                    f.append(f"[{k}:v]format=rgba")
-                    avatar_overlay_parts.append(f"[{k}:v]enable='{app_enable}'")
+        if enable_parts:
+            enable_str = "+".join(enable_parts)
+            k = add("-loop", "1", "-framerate", str(fps), "-t", f"{total:.3f}", "-i", str(avatar["cutout"]))
 
-        # Combine all avatar overlay parts into the final overlay
-        # Position: bottom-center with breathing zoom
-        # Use the last avatar overlay part for positioning, or the first if only one
-        if avatar_overlay_parts:
-            # Get the last overlay part (it has the enable string)
-            last_avatar_part = avatar_overlay_parts[-1]
-            # Extract the [avX:v] part and add positioning
-            # We need to overlay all avatar parts and position them
-            # Simplified: take the first avatar clip, add breathing + Ken Burns zoom, position bottom-center
+            # breathing zoom + Ken Burns slow zoom
+            kb = f"(1+0.02*sin(2*PI*t/{avatar_mod.BREATH_PERIOD}))*(1+0.02*(t/{total:.3f}))"
 
-            # Get S, R, P from avatar config
-            z = f"(1+{avatar_mod.BREATH}*sin(2*PI*t/{avatar_mod.BREATH_PERIOD}))"  # breathing
+            # scale with eval=frame
+            f.append(f"[{k}:v]format=rgba,scale=w='trunc({P}*{kb}/2)*2':h='trunc({P}*{kb}/2)*2':eval=frame[av]")
 
-            # Ken Burns: slight zoom from 0.98 to 1.02 over the video
-            kb = f"(1+0.02*(t/{total:.3f}))"  # slow zoom
-
-            # Position at bottom-center
-            y_pos = f"'{av['cy']:.1f}-h/2'"  # bottom center y
-
-            # Combine all avatar overlay parts with alpha merge
-            if len(avatar_overlay_parts) == 1:
-                # Single avatar overlay
-                f.append(f"[{avatar_overlay_parts[0]}]scale=w='trunc({P}*{kb}/2)*2':h='trunc({P}*{kb}/2)*2':eval=frame")
-                f.append(f"[v0]overlay={R}:{R}:format=rgb:shortest=1,format=rgba")
-                f.append(f"[v0]overlay={R}:{R}:format=rgb:shortest=1")
-            else:
-                # Multiple avatar parts - merge them
-                # For simplicity, use the first one with enable
-                f.append(f"[{avatar_overlay_parts[0]}]")
-                for av_part in avatar_overlay_parts[1:]:
-                    f.append(f"[{av_part}]")
-                # Alpha merge all avatar layers
-                f.append(f"[{avatar_overlay_parts[0].split('[')[1].split(']:')[0]}][{''.join([a.split('[')[1].split(']:')[0] for a in avatar_overlay_parts[1:]])}]alphamerge[avc]")
-                f.append(f"[avc]scale=w='trunc({P}*{kb}/2)*2':h='trunc({P}*{kb}/2)*2':eval=frame")
-
-            # overlay at bottom-center
-            overlay("avf", 0, total, x=f"'{av['cx']:.1f}-w/2'", y=y_pos)
+            # overlay at bottom-center with glow ring offset, using enable in overlay
+            y_pos = f"{av['cy']:.1f}-h/2"
+            x_pos = f"{av['cx']:.1f}-w/2"
+            overlay("av", 0, total, x=f"'{x_pos}'", y=f"'{y_pos}'", enable=enable_str)
 
     # progress bar: faint track + gradient fill sliding in from the left, glowing head = "now"
     f.append(f"[{last}]drawbox=x=0:y=0:w=iw:h=10:color=white@0.14:t=fill[pbt]")
@@ -249,3 +194,7 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
     t_start = time.monotonic()
     run(cmd)
     log.info("ffmpeg render took %.1fs", time.monotonic() - t_start)
+
+
+def thumbnail(video: Path, out: Path, at: float = 1.2):
+    run(["ffmpeg", "-y", "-v", "error", "-ss", f"{at}", "-i", str(video), "-frames:v", "1", str(out)])

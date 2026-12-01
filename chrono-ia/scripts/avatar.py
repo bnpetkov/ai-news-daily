@@ -92,7 +92,7 @@ def _cutout(src: Path, S: int, color: str, out: Path):
     Image.alpha_composite(img, border).save(out)
 
 
-def _build_ken_ Burns_path(S: int, total_duration: float, fps: int) -> list[dict]:
+def _build_ken_burns_path(S: int, total_duration: float, fps: int) -> list[dict]:
     """Build a Ken Burns (slow zoom) path across the video duration.
 
     Returns list of frame-level scale factors starting slightly small,

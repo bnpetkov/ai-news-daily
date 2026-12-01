@@ -22,7 +22,7 @@ from .util import ROOT, log
 VIDEO_EXT = {".mp4", ".mov", ".webm", ".mkv", ".m4v"}
 LEVELS = 24                    # pre-rendered ring intensities
 HOOK_SCALE = 1.15              # avatar size on the hook card
-BREATH, BREATH_PERIOD = 0.02, 6.0
+BREATH, BREATH_PERIOD = 0.025, 6.0
 MOVE = 0.6                     # seconds to glide from the hook position to the story position
 SUB_LINE_H = 80                # approx. height of one subtitle line (size 62 + outline)
 
@@ -52,11 +52,43 @@ def setup(cfg: dict) -> dict | None:
     hook_margin = int(cfg["subtitles"]["margin_v"])
     hook_sub_top = H - hook_margin - 2 * SUB_LINE_H
     hook_cy = hook_sub_top - 10 - P * HOOK_SCALE / 2
-    cfg["_avatar"] = {"file": f, "is_video": f.suffix.lower() in VIDEO_EXT, "S": S, "R": R, "P": P,
+    mode = a.get("mode", "always")
+    if mode not in ("always", "pop"):
+        raise ValueError(f"avatar.mode: 'always' or 'pop', got {mode!r}")
+    cfg["_avatar"] = {"mode": mode, "story_seconds": float(a.get("story_seconds", 3.0)),
+                      "file": f, "is_video": f.suffix.lower() in VIDEO_EXT, "S": S, "R": R, "P": P,
                       "cx": W / 2, "cy": cy, "hook_cy": hook_cy, "sub_margin_v": sub_margin,
                       "hook_sub_margin_v": hook_margin, "sub_top": H - sub_margin - 2 * SUB_LINE_H}
     log.info("avatar %s (%d px) — subtitles moved up to margin_v=%d", f.name, S, sub_margin)
     return cfg["_avatar"]
+
+
+POP = 0.28                     # pop mode: seconds to grow in / shrink out
+
+
+def windows(av: dict, spans: list[tuple[str, float, float]], total: float) -> list[tuple[float, float]]:
+    """When the avatar is on screen. always → the whole video ; pop → hook, the first
+    story_seconds of each story, the outro (it shrinks out at the hook end and pops back in at the
+    bottom, so the jump between the two positions is never seen)."""
+    if av["mode"] == "always" or not spans:
+        return [(0.0, total)]
+    out = []
+    for name, a, b in spans:
+        if name.startswith("story"):
+            b = min(b, a + av["story_seconds"])
+        if b - a > 2 * POP:
+            out.append((a, b))
+    return out
+
+
+def envelope_expr(wins: list[tuple[float, float]]) -> str:
+    """ffmpeg expression (of t): 0 when hidden → 1 when shown, smoothstep ramps of POP seconds."""
+    parts = [f"clip((t-{a:.3f})/{POP},0,1)*clip(({b:.3f}-t)/{POP},0,1)" if a > 0 else
+             f"clip(({b:.3f}-t)/{POP},0,1)*clip(t/0.15,0,1)" for a, b in wins]
+    e = parts[0]
+    for p in parts[1:]:
+        e = f"max({e},{p})"
+    return f"(({e})*({e})*(3-2*({e})))"
 
 
 def _rgb(hex_color: str, alpha: int = 255) -> tuple:
@@ -76,11 +108,15 @@ def _border(S: int, color: str, width: int = 5, scale: int = 4) -> Image.Image:
     return big.resize((S, S), Image.LANCZOS)
 
 
-def _cutout(src: Path, S: int, color: str, out: Path):
-    """Still image → centre-cropped square → circle with a thin accent outline."""
+def _cutout(src: Path, S: int, color: str, out: Path, crop: list | None = None):
+    """Still image → square (avatar.crop [left, top, side], else centred) → circle with a thin accent outline."""
     im = Image.open(src).convert("RGBA")
-    side = min(im.size)
-    left, top = (im.width - side) // 2, (im.height - side) // 2
+    if crop:
+        left, top, side = (int(x) for x in crop)
+        side = min(side, im.width - left, im.height - top)
+    else:
+        side = min(im.size)
+        left, top = (im.width - side) // 2, (im.height - side) // 2
     im = im.crop((left, top, left + side, top + side)).resize((S, S), Image.LANCZOS)
     im.putalpha(_circle_mask(S))
     im.alpha_composite(_border(S, color))
@@ -151,6 +187,6 @@ def build(cfg: dict, voice: Path, total: float, workdir: Path) -> dict:
         _border(S, v["colors"]["accent"]).save(d / "border.png")
         out.update(mask=d / "mask.png", border=d / "border.png")
     else:
-        _cutout(av["file"], S, v["colors"]["accent"], d / "cutout.png")
+        _cutout(av["file"], S, v["colors"]["accent"], d / "cutout.png", (cfg.get("avatar") or {}).get("crop"))
         out["cutout"] = d / "cutout.png"
     return out

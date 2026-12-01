@@ -1,7 +1,8 @@
 """Step 5 — transparent title cards (PNG) drawn over the animated background."""
+import math
 import random
-import zlib
 import re
+import zlib
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -13,6 +14,68 @@ FONTS = ROOT / "assets" / "fonts"
 
 def _font(weight: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(FONTS / f"Inter-{weight}.otf"), size)
+
+
+def _brand_font(size: int) -> ImageFont.FreeTypeFont:
+    """Space Grotesk Bold (Chrono IA logo font) when present, else Inter Black."""
+    f = FONTS / "SpaceGrotesk-Bold.ttf"
+    return ImageFont.truetype(str(f), size) if f.exists() else _font("Black", size)
+
+
+def _logo_on(cfg) -> bool:
+    return bool(cfg["video"].get("logo"))
+
+
+# ── Chrono IA emblem: white disc, red ¾ arc (from 9 o'clock clockwise to 6 o'clock), black "IA" ──
+ARC_START, ARC_SPAN = 180, 270      # PIL angles: 0° = 3 o'clock, clockwise
+
+
+def emblem(cfg, size: int, progress: float = 1.0, text_alpha: int = 255, scale: int = 3) -> Image.Image:
+    """The logo at `size` px. progress 0..1 draws the arc like a chronometer hand (for the intro)."""
+    c = cfg["video"]["colors"]
+    S = size * scale
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.ellipse((0, 0, S - 1, S - 1), fill=(255, 255, 255, 255))
+    m = S * 0.17                     # arc inset
+    w = max(2, int(S * 0.075))       # arc thickness
+    box = (m, m, S - m, S - m)
+    end = ARC_START + ARC_SPAN * max(0.0, min(1.0, progress))
+    if progress > 0:
+        d.arc(box, ARC_START, end, fill=_rgb(c["accent"]), width=w)
+        # round caps: start dot + moving hand tip
+        r = (S - 2 * m) / 2 - w / 2
+        cx = cy = S / 2
+        for ang in (ARC_START, end):
+            x, y = cx + r * math.cos(math.radians(ang)), cy + r * math.sin(math.radians(ang))
+            d.ellipse((x - w / 2, y - w / 2, x + w / 2, y + w / 2), fill=_rgb(c["accent"]))
+    if text_alpha > 0:
+        f = _brand_font(int(S * 0.30))
+        tw = d.textlength("IA", font=f)
+        bb = d.textbbox((0, 0), "IA", font=f)
+        d.text(((S - tw) / 2, (S - (bb[3] + bb[1])) / 2), "IA", font=f, fill=(17, 17, 17, text_alpha))
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def logo_frames(cfg, size: int, outdir: Path, fps: int) -> tuple[Path, int]:
+    """Intro animation: disc pops in, the red arc sweeps ¾ of a turn, "IA" fades in.
+    PNG sequence logo_000.png … (render.py holds the last frame). Returns (pattern, n_frames)."""
+    outdir.mkdir(parents=True, exist_ok=True)
+    pop, sweep, txt = int(0.20 * fps), int(0.75 * fps), int(0.25 * fps)
+    n = pop + sweep + txt + 1
+    for i in range(n):
+        canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        p_pop = min(1.0, i / max(1, pop))
+        k = 1 - (1 - p_pop) ** 3
+        s = max(2, int(size * (0.6 + 0.4 * k)))
+        p_arc = 0.0 if i < pop else min(1.0, (i - pop) / sweep)
+        e = 1 - (1 - p_arc) ** 3
+        t_a = 0 if i < pop + sweep * 0.6 else int(255 * min(1.0, (i - pop - sweep * 0.6) / (sweep * 0.4 + txt)))
+        em = emblem(cfg, s, e, t_a)
+        em.putalpha(em.getchannel("A").point(lambda a: int(a * k)))
+        canvas.alpha_composite(em, ((size - s) // 2, (size - s) // 2))
+        canvas.save(outdir / f"logo_{i:03d}.png")
+    return outdir / "logo_%03d.png", n
 
 
 def _rgb(hex_color: str, alpha: int = 255):
@@ -75,12 +138,55 @@ def _center(draw, y, text, font, fill, W):
 HOOK_SHIFT_AVATAR = -330  # hook title block moves up when the avatar is on (see src/avatar.py)
 
 
-def _brand(draw, cfg):
+def _brand(draw, cfg, img=None):
     c = cfg["video"]["colors"]
-    _pill(draw, 70, 175, cfg["video"]["brand"], _font("Bold", 34), _rgb(c["text"]), _rgb(c["accent"], 230))
+    x = 70
+    if img is not None and _logo_on(cfg):
+        img.alpha_composite(emblem(cfg, 72), (x, 172))
+        x += 86
+    _pill(draw, x, 175, cfg["video"]["brand"], _font("Bold", 34), _rgb(c["text"]), _rgb(c["accent"], 230))
+
+
+LOGO_HOOK = 260            # emblem size on the hook (animated, see logo_frames)
+LOGO_HOOK_Y = 120          # top of the emblem on the hook with the avatar (+ HOOK_SHIFT without it)
+
+
+def logo_hook_y(cfg) -> int:
+    return LOGO_HOOK_Y + (0 if cfg.get("_avatar") else -HOOK_SHIFT_AVATAR)
+
+
+def _hook_card_logo(cfg, date_fr: str, n_stories: int, path: Path):
+    """Chrono IA hook: [animated emblem] · CHRONO IA · date · tagline — the big avatar sits below."""
+    v, c = cfg["video"], cfg["video"]["colors"]
+    W, H = v["width"], v["height"]
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    y0 = logo_hook_y(cfg)
+    _glow(img, (W * 0.5, y0 + LOGO_HOOK / 2), 300, c["accent"], alpha=90)
+    d = ImageDraw.Draw(img)
+    # brand on one line: first words white, last word (IA) red
+    words = v["brand"].split()
+    l1, l2 = " ".join(words[:-1]), words[-1]
+    size = 140
+    while size > 90:
+        f = _brand_font(size)
+        w1, w2, sp = d.textlength(l1, font=f), d.textlength(l2, font=f), d.textlength(" ", font=f)
+        if w1 + sp + w2 <= W - 120:
+            break
+        size -= 6
+    x = (W - (w1 + sp + w2)) / 2
+    ty = y0 + LOGO_HOOK + 24
+    d.text((x, ty), l1, font=f, fill=_rgb(c["text"]))
+    d.text((x + w1 + sp, ty), l2, font=f, fill=_rgb(c["accent2"]))
+    tagline = v.get("hook_tagline", "{n} actus IA à ne pas rater").format(n=n_stories)
+    _center(d, ty + size + 30, tagline, _font("SemiBold", 52), _rgb(c["text"]), W)
+    _pill(d, W / 2, ty + size + 100, date_fr.capitalize(), _font("SemiBold", 36), _rgb(c["muted"]),
+          (255, 255, 255, 34), anchor="c")
+    img.save(path)
 
 
 def hook_card(cfg, date_fr: str, n_stories: int, path: Path):
+    if _logo_on(cfg):
+        return _hook_card_logo(cfg, date_fr, n_stories, path)
     v, c = cfg["video"], cfg["video"]["colors"]
     W, H = v["width"], v["height"]
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -108,7 +214,7 @@ def story_card(cfg, idx: int, total: int, headline: str, source: str, path: Path
     _glow(img, (W * (0.2 if idx % 2 else 0.8), H * 0.42), 320, c["accent"])
     _glow(img, (W * (0.85 if idx % 2 else 0.15), H * 0.62), 240, c["accent2"], alpha=70)
     d = ImageDraw.Draw(img)
-    _brand(d, cfg)
+    _brand(d, cfg, img)
     # compact layout with the avatar: everything a bit higher so the key figure ends above the
     # subtitles, which sit right above the avatar
     compact = bool(cfg.get("_avatar"))
@@ -122,7 +228,7 @@ def story_card(cfg, idx: int, total: int, headline: str, source: str, path: Path
     asc, desc = f.getmetrics()
     lh = int((asc + desc) * 1.08)
     box_h = lh * len(lines) + box_pad
-    d.rounded_rectangle((60, top, W - 60, top + box_h), radius=44, fill=(10, 12, 35, 150),
+    d.rounded_rectangle((60, top, W - 60, top + box_h), radius=44, fill=_rgb(c.get("panel", "#0a0c23"), 165),
                         outline=_rgb(c["accent"], 160), width=3)
     y = top + box_pad // 2
     for line in lines:
@@ -227,6 +333,8 @@ def outro_card(cfg, path: Path):
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     _glow(img, (W * 0.5, H * 0.36), 380, c["accent"], alpha=120)
     _glow(img, (W * 0.7, H * 0.5), 260, c["accent2"], alpha=60)
+    if _logo_on(cfg):
+        img.alpha_composite(emblem(cfg, 240), ((W - 240) // 2, 220))
     d = ImageDraw.Draw(img)
     cta = v.get("cta_fr", "Abonne-toi pour ne rien rater de l'IA en 1 minute !")
     # "Abonne-toi" big, the rest on two lines with the brand part highlighted
@@ -292,7 +400,7 @@ def light_sweep(cfg, path: Path):
 
 def build_cards(cfg, script: dict, date_fr: str, workdir: Path) -> dict:
     """Returns {"cards": {section: png}, "figures": {section: (pattern, n, y)}, "particles": png,
-    "progress": (png, y_pad), "sweep": png}."""
+    "progress": (png, y_pad), "sweep": png, "logo": (pattern, n, x, y) | None}."""
     cards, figures = {}, {}
     p = workdir / "card_hook.png"
     hook_card(cfg, date_fr, len(script["stories"]), p)
@@ -306,6 +414,10 @@ def build_cards(cfg, script: dict, date_fr: str, workdir: Path) -> dict:
             pat, n, _ = figure_frames(cfg, str(kf["value"]), str(kf.get("label", "")),
                                       workdir / f"fig{i}", cfg["video"]["fps"])
             figures[f"story{i}"] = (pat, n, bottom + (0 if cfg.get("_avatar") else 20))
+    logo = None
+    if _logo_on(cfg):
+        pat, n = logo_frames(cfg, LOGO_HOOK, workdir / "logo", cfg["video"]["fps"])
+        logo = (pat, n, (cfg["video"]["width"] - LOGO_HOOK) // 2, logo_hook_y(cfg))
     p = workdir / "card_outro.png"
     outro_card(cfg, p)
     cards["outro"] = p
@@ -316,4 +428,4 @@ def build_cards(cfg, script: dict, date_fr: str, workdir: Path) -> dict:
     sweep = workdir / "sweep.png"
     light_sweep(cfg, sweep)
     return {"cards": cards, "figures": figures, "particles": part,
-            "progress": (prog, prog_pad), "sweep": sweep}
+            "progress": (prog, prog_pad), "sweep": sweep, "logo": logo}

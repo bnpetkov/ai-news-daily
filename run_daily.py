@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""IA en 1 minute — daily AI news video (French voice, subtitles in subtitles.language).
+"""Chrono IA — daily AI news video (formerly "IA en 1 minute") (French voice, subtitles in subtitles.language).
 
   python run_daily.py                 full run for today
   python run_daily.py --dry-run       news + script only (no audio/video)
@@ -40,6 +40,25 @@ def publish_text(script: dict) -> str:
         lines += ["", "Vidéos d'illustration : Pexels"]
     lines += ["", " ".join(script.get("hashtags", ["#IA", "#AI"]))]
     return "\n".join(lines) + "\n"
+
+
+def meta(cfg, script: dict, total: float) -> dict:
+    """Everything needed to publish the episode (read by the upload step; nothing is posted automatically)."""
+    v = cfg["video"]
+    return {
+        "date": script.get("date"),
+        "brand": v.get("brand"),
+        "handle": v.get("handle"),
+        "title": script["title_fr"],
+        "description": publish_text(script),
+        "hashtags": script.get("hashtags", []),
+        "sources": [{"source": s["source"], "url": s["url"]} for s in script["stories"]],
+        "duration": round(total, 1),
+        "llm": script.get("_llm"),
+        # AI presenter → tick "Altered or synthetic content" on YouTube / "AI-generated" on TikTok & Instagram
+        "synthetic_content": bool(v.get("synthetic_content", bool(cfg.get("_avatar")))),
+        "status": "draft",
+    }
 
 
 def apply_cta(cfg, script: dict):
@@ -167,6 +186,7 @@ def main():
             video, total = make_video(cfg, script, outdir, date_fr)
 
         (outdir / "publish.txt").write_text(publish_text(script), encoding="utf-8")
+        write_json(outdir / "meta.json", meta(cfg, script, total))
         if not args.from_script:
             fetch.save_history(cfg, script["stories"])
         if not args.keep_work:
@@ -180,7 +200,3 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-
-    if "--force" not in sys.argv and "--dry-run" not in sys.argv:
-        from scripts import publish_video
-        publish_video.main(theme=theme, video_path=output_dir / "final" / "video.mp4", title=theme)

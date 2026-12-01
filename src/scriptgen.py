@@ -8,8 +8,9 @@ import requests
 
 from .util import fixed_outro, log, needs_en
 
-PROMPT = """Tu es le rédacteur en chef de « IA en 1 minute », une vidéo verticale quotidienne
-(TikTok / YouTube Shorts / Reels) qui résume les actualités de l'intelligence artificielle.
+PROMPT = """Tu es le rédacteur en chef de « Chrono IA », une vidéo verticale quotidienne
+(TikTok / YouTube Shorts / Reels), faite en Suisse romande, qui résume en une minute chrono
+les actualités de l'intelligence artificielle.
 Date du jour : {date_fr}.
 
 Voici les articles candidats (JSON). Ce sont tes SEULES sources :
@@ -50,7 +51,7 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
   ],
   "outro_fr": "..."{en_out},
   "description": "description pour la publication (2-3 phrases en français)",
-  "hashtags": ["#IA", "#AI", "..."]
+  "hashtags": ["#ChronoIA", "#IA", "#AI", "..."]
 }}"""
 
 

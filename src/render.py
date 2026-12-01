@@ -1,7 +1,7 @@
 """Step 6 — assemble everything with ffmpeg.
 
 Layers (bottom → top): animated gradient · B-roll (optional) · drifting particles ·
-title cards (cross-fade + eased slide between scenes) · animated key figures · light sweep at
+title cards (cross-fade + eased slide between scenes) · Chrono IA emblem intro · animated key figures · light sweep at
 each scene change · avatar presenter (optional, src/avatar.py) · gradient progress bar · karaoke subtitles.
 Audio: voice (-14 LUFS) + constant subtle music bed (video.music_lufs, default -28 LUFS).
 """
@@ -97,6 +97,16 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
                  f"setpts=PTS-STARTPTS+{a:.3f}/TB[cd{k}]")
         overlay(f"cd{k}", a, b, y=f"'{move}'")
 
+        # Chrono IA emblem drawing itself on the hook (moves with its card, then holds)
+        if name == "hook" and layers.get("logo"):
+            pattern, n, lx, ly = layers["logo"]
+            k3 = add("-framerate", str(fps), "-i", str(pattern))
+            hold = max(0.1, d - n / fps)
+            f.append(f"[{k3}:v]format=rgba,tpad=stop_mode=clone:stop_duration={hold:.3f},"
+                     f"fade=t=out:st={max(0, d - fout):.3f}:d={fout:.3f}:alpha=1,"
+                     f"setpts=PTS-STARTPTS+{a:.3f}/TB[lg{k3}]")
+            overlay(f"lg{k3}", a, b, x=str(lx), y=f"'{ly}+{move}'")
+
         # key figure counting up (moves with its card)
         if name in figures:
             pattern, n, fy = figures[name]
@@ -136,15 +146,33 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
             k = add("-loop", "1", "-framerate", str(fps), "-t", f"{total:.3f}", "-i", str(avatar["cutout"]))
             f.append(f"[{k}:v]format=rgba[avc]")
         hook_end = spans[0][2] if spans and spans[0][0] == "hook" else 0.0
-        t0, mv, hs = hook_end - 0.1, avatar_mod.MOVE, avatar_mod.HOOK_SCALE
-        p_ = f"clip((t-{t0:.3f})/{mv},0,1)"
-        e = f"(({p_})*({p_})*(3-2*({p_})))"  # smoothstep 0 → 1
-        z = f"(1+{avatar_mod.BREATH}*sin(2*PI*t/{avatar_mod.BREATH_PERIOD}))*({hs}+{1 - hs:.3f}*{e})"
-        f.append(f"[avr][avc]overlay={R}:{R}:format=rgb:shortest=1,format=rgba,"
-                 f"fade=t=in:st=0:d={FADE}:alpha=1,"
-                 f"scale=w='trunc({P}*{z}/2)*2':h='trunc({P}*{z}/2)*2':eval=frame[avf]")
-        overlay("avf", 0, total, x=f"'{av['cx']:.1f}-w/2'",
-                y=f"'{av['hook_cy']:.1f}+{av['cy'] - av['hook_cy']:.1f}*{e}-h/2'")
+        hs, breath = avatar_mod.HOOK_SCALE, f"(1+{avatar_mod.BREATH}*sin(2*PI*t/{avatar_mod.BREATH_PERIOD}))"
+        if av.get("mode") == "pop":
+            # on the hook (big, under the title), the first seconds of each story and the outro (bottom);
+            # grows in / shrinks out, so the position change after the hook happens while it is invisible
+            wins = avatar_mod.windows(av, spans, total)
+            env = avatar_mod.envelope_expr(wins)
+            big = f"if(lt(t,{hook_end:.3f}),{hs},1)"
+            z = f"max(0.02,{breath}*{big}*{env})"
+            f.append(f"[avr][avc]overlay={R}:{R}:format=rgb:shortest=1,format=rgba,"
+                     f"scale=w='max(2,trunc({P}*{z}/2)*2)':h='max(2,trunc({P}*{z}/2)*2)':eval=frame[avf]")
+            out_l = f"L{len(f)}"
+            f.append(f"[{last}][avf]overlay=x='{av['cx']:.1f}-w/2':"
+                     f"y='if(lt(t,{hook_end:.3f}),{av['hook_cy']:.1f},{av['cy']:.1f})-h/2':eval=frame:"
+                     f"eof_action=pass:enable='gt({env},0.01)'[{out_l}]")
+            last = out_l
+            log.info("avatar pop windows: %s", ", ".join(f"{a:.1f}–{b:.1f}s" for a, b in wins))
+        else:
+            # always on screen: big + centred during the hook, then glides to the bottom-centre
+            t0, mv = hook_end - 0.1, avatar_mod.MOVE
+            p_ = f"clip((t-{t0:.3f})/{mv},0,1)"
+            e = f"(({p_})*({p_})*(3-2*({p_})))"  # smoothstep 0 → 1
+            z = f"{breath}*({hs}+{1 - hs:.3f}*{e})"
+            f.append(f"[avr][avc]overlay={R}:{R}:format=rgb:shortest=1,format=rgba,"
+                     f"fade=t=in:st=0:d={FADE}:alpha=1,"
+                     f"scale=w='trunc({P}*{z}/2)*2':h='trunc({P}*{z}/2)*2':eval=frame[avf]")
+            overlay("avf", 0, total, x=f"'{av['cx']:.1f}-w/2'",
+                    y=f"'{av['hook_cy']:.1f}+{av['cy'] - av['hook_cy']:.1f}*{e}-h/2'")
 
     # progress bar: faint track + gradient fill sliding in from the left, glowing head = "now"
     f.append(f"[{last}]drawbox=x=0:y=0:w=iw:h=10:color=white@0.14:t=fill[pbt]")

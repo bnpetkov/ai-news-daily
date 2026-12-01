@@ -47,8 +47,8 @@ llm:
   ollama_timeout_sec: 2400
   api_model: claude-sonnet-5-5
   timeout_sec: 300
-  words_min: 160
-  words_max: 180
+  words_min: 100
+  words_max: 150
 
 # ── Voice ────────────────────────────────────────────────────
 tts:

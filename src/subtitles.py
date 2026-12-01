@@ -123,7 +123,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     if k < i:
                         toks.append(f"{{\\1c&HFFFFFF&}}{txt}")
                     elif k == i:
-                        toks.append(f"{{\\1c{hi}}}{txt}")
+                        pop = r"\fscx120\fscy120\t(0,110,\fscx100\fscy100)" if s.get("pop") else ""
+                        toks.append(f"{{\\1c{hi}{pop}}}{txt}")
                     else:
                         toks.append(f"{{\\1c{dim}}}{txt}")
                     k += 1

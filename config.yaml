@@ -78,7 +78,8 @@ video:
   logo: true                         # Chrono IA emblem (red ¾ arc + "IA"): animated on the hook, on every card
   hook_tagline: "{n} actus IA · 1 minute chrono"
   sfx: true                          # whoosh before every scene change
-  synthetic_content: true            # AI-generated presenter → meta.json (tick "altered/synthetic" on upload)
+  timer: true                        # chronometer ring (top right) counting the seconds down
+  synthetic_content: false           # true if you add an AI presenter / generated footage → meta.json
   # same closing line (voice + outro card) in every episode
   cta_fr: "Abonne-toi pour ne rien rater de l'IA en 1 minute chrono !"
   cta_en: "Subscribe so you never miss AI news, one minute flat!"
@@ -104,7 +105,7 @@ broll:
 
 # ── Avatar presenter (no lip-sync) ───────────────────────────
 avatar:
-  enabled: true
+  enabled: false                     # off: footage + big pop captions + chrono timer work better
   file: assets/avatar/presenter.png  # png/jpg (cut into a circle) or .mp4 (looped) ; missing file → no avatar
   crop: [428, 40, 520]               # [left, top, side] square around the face in the source image (omit = centre)
   mode: pop                          # pop = shows on the hook, the first seconds of each story and the outro
@@ -119,8 +120,9 @@ subtitles:
   # "en" = burned-in English (estimated timing) + subtitles_fr.srt and subtitles_en.srt (default)
   language: en
   font: Inter
-  size: 62
-  margin_v: 390                      # distance from bottom (keeps clear of TikTok/Reels buttons + key figure)
+  size: 82                           # big word-by-word captions
+  pop: true                          # the current word pops (scale 118 % → 100 %)
+  margin_v: 420                      # distance from bottom (keeps clear of TikTok/Reels buttons + key figure)
   upcoming_color: "#8a8a92"          # karaoke: words not yet spoken (spoken = white, current = accent2)
-  max_chars_line: 34
+  max_chars_line: 22
   max_lines: 2

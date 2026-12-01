@@ -217,7 +217,7 @@ def story_card(cfg, idx: int, total: int, headline: str, source: str, path: Path
     _brand(d, cfg, img)
     # compact layout with the avatar: everything a bit higher so the key figure ends above the
     # subtitles, which sit right above the avatar
-    compact = bool(cfg.get("_avatar"))
+    compact = True   # cards sit high: footage stays visible in the middle, big captions fit below the key figure
     num_y, top, box_pad, pill_gap = (215, 450, 70, 18) if compact else (270, 540, 90, 30)
     num_f = _font("Black", 190)
     d.text((70, num_y), f"{idx:02d}", font=num_f, fill=_rgb(c["accent2"]))
@@ -383,6 +383,37 @@ def progress_bar(cfg, path: Path, h: int = 10):
     return pad  # vertical offset of the bar inside the PNG
 
 
+TIMER = 150            # px, chronometer ring top right
+TIMER_FPS = 10         # the ring "ticks" 10×/s (small PNGs, ffmpeg repeats frames up to the video fps)
+
+
+def timer_frames(cfg, total: float, outdir: Path) -> tuple[Path, int, int, int]:
+    """Chronometer ring: a red arc shrinking from 100 % to 0 over the video, remaining seconds in the middle.
+    Returns (pattern, n_frames, x, y)."""
+    c = cfg["video"]["colors"]
+    outdir.mkdir(parents=True, exist_ok=True)
+    n = int(total * TIMER_FPS) + 2
+    S, sc = TIMER, 3
+    f = _brand_font(int(S * sc * 0.42))
+    inset, w = S * sc * 0.11, int(S * sc * 0.075)
+    box = (inset, inset, S * sc - inset, S * sc - inset)
+    for i in range(n):
+        rem = max(0.0, total - i / TIMER_FPS)
+        img = Image.new("RGBA", (S * sc, S * sc), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.ellipse((0, 0, S * sc - 1, S * sc - 1), fill=(10, 10, 12, 185))
+        d.ellipse(box, outline=(255, 255, 255, 45), width=w)
+        frac = min(1.0, rem / total)
+        if frac > 0.004:
+            d.arc(box, -90, -90 + 360 * frac, fill=_rgb(c["accent"]), width=w)
+        txt = str(int(math.ceil(rem)))
+        tw = d.textlength(txt, font=f)
+        bb = d.textbbox((0, 0), txt, font=f)
+        d.text(((S * sc - tw) / 2, (S * sc - (bb[3] + bb[1])) / 2), txt, font=f, fill=(255, 255, 255, 255))
+        img.resize((S, S), Image.LANCZOS).save(outdir / f"tm_{i:04d}.png")
+    return outdir / "tm_%04d.png", n, cfg["video"]["width"] - S - 56, 150
+
+
 def scrim(cfg, path: Path):
     """Vertical shade over the footage: darker at the top (title card) and at the bottom (subtitles +
     avatar) so the text stays readable, while the middle of the picture stays bright."""
@@ -415,7 +446,7 @@ def light_sweep(cfg, path: Path):
     img.save(path)
 
 
-def build_cards(cfg, script: dict, date_fr: str, workdir: Path) -> dict:
+def build_cards(cfg, script: dict, date_fr: str, workdir: Path, total: float = 0.0) -> dict:
     """Returns {"cards": {section: png}, "figures": {section: (pattern, n, y)}, "particles": png,
     "progress": (png, y_pad), "sweep": png, "logo": (pattern, n, x, y) | None, "scrim": png}."""
     cards, figures = {}, {}
@@ -430,7 +461,7 @@ def build_cards(cfg, script: dict, date_fr: str, workdir: Path) -> dict:
         if isinstance(kf, dict) and kf.get("value"):
             pat, n, _ = figure_frames(cfg, str(kf["value"]), str(kf.get("label", "")),
                                       workdir / f"fig{i}", cfg["video"]["fps"])
-            figures[f"story{i}"] = (pat, n, bottom + (0 if cfg.get("_avatar") else 20))
+            figures[f"story{i}"] = (pat, n, bottom)
     logo = None
     if _logo_on(cfg):
         pat, n = logo_frames(cfg, LOGO_HOOK, workdir / "logo", cfg["video"]["fps"])
@@ -446,5 +477,8 @@ def build_cards(cfg, script: dict, date_fr: str, workdir: Path) -> dict:
     light_sweep(cfg, sweep)
     shade = workdir / "scrim.png"
     scrim(cfg, shade)
+    timer = None
+    if cfg["video"].get("timer") and total:
+        timer = timer_frames(cfg, total, workdir / "timer")
     return {"cards": cards, "figures": figures, "particles": part,
-            "progress": (prog, prog_pad), "sweep": sweep, "logo": logo, "scrim": shade}
+            "progress": (prog, prog_pad), "sweep": sweep, "logo": logo, "scrim": shade, "timer": timer}

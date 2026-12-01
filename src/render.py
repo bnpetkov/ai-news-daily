@@ -180,6 +180,13 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
             overlay("avf", 0, total, x=f"'{av['cx']:.1f}-w/2'",
                     y=f"'{av['hook_cy']:.1f}+{av['cy'] - av['hook_cy']:.1f}*{e}-h/2'")
 
+    # chronometer ring (top right): remaining seconds, red arc shrinking
+    if layers.get("timer"):
+        pattern, n, tx, ty = layers["timer"]
+        k = add("-framerate", "10", "-i", str(pattern))
+        f.append(f"[{k}:v]format=rgba,fps={fps}[tmr]")
+        overlay("tmr", 0, total, x=str(tx), y=str(ty))
+
     # progress bar: faint track + gradient fill sliding in from the left, glowing head = "now"
     f.append(f"[{last}]drawbox=x=0:y=0:w=iw:h=10:color=white@0.14:t=fill[pbt]")
     last = "pbt"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Chrono IA — тестова среда на сървъра с едно изпълнение.
 #
-#   bash chrono_setup.sh [PEXELS_API_KEY]
+#   bash chrono_setup.sh [PIXABAY_API_KEY]   (Pexels has paused new keys; an existing PEXELS_API_KEY in .env still works)
 #
 # Какво прави:
 #   1. връща ~/ai-news-daily на клон main  → нощната автоматизация (старата верига) не се променя
@@ -54,14 +54,14 @@ if [ ! -e "$TEST/.env" ]; then
   if [ -f "$MAIN/.env" ]; then cp "$MAIN/.env" "$TEST/.env"; else : > "$TEST/.env"; fi
 fi
 if [ -n "$KEY" ]; then
-  sed -i '/^PEXELS_API_KEY=/d' "$TEST/.env"
-  echo "PEXELS_API_KEY=$KEY" >> "$TEST/.env"
+  sed -i '/^PIXABAY_API_KEY=/d' "$TEST/.env"
+  echo "PIXABAY_API_KEY=$KEY" >> "$TEST/.env"
 fi
-if grep -q '^PEXELS_API_KEY=.\+' "$TEST/.env"; then
-  echo "  Pexels ключ: ✔"
+if grep -q '^\(PEXELS\|PIXABAY\)_API_KEY=.\+' "$TEST/.env"; then
+  echo "  ключ за кадри: ✔"
 else
-  echo "  ⚠ Няма PEXELS_API_KEY → видеото ще е само с градиент, без клипове."
-  echo "    Безплатен ключ: https://www.pexels.com/api/   После: bash $0 ТВОЯТ_КЛЮЧ"
+  echo "  ⚠ Няма ключ за кадри → видеото ще е само с градиент, без клипове."
+  echo "    Безплатен ключ (Pixabay): https://pixabay.com/api/docs/   После: bash $0 ТВОЯТ_КЛЮЧ"
 fi
 
 mkdir -p "$TEST/data" "$TEST/assets/voices" "$TEST/assets/broll"

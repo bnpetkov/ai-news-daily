@@ -39,6 +39,8 @@ def publish_text(script: dict) -> str:
         lines.append(f"{i}. {s['headline_fr']} — {s['source']} : {s['url']}")
     if script.get("_broll_pexels"):
         lines += ["", "Vidéos d'illustration : Pexels"]
+    elif script.get("_broll_pixabay"):
+        lines += ["", "Vidéos d'illustration : Pixabay"]
     lines += ["", " ".join(script.get("hashtags", ["#IA", "#AI"]))]
     return "\n".join(lines) + "\n"
 
@@ -106,6 +108,7 @@ def make_video(cfg, script: dict, outdir: Path, date_fr: str, reuse_voice: bool 
                   sfx=sfx)
     script["_broll_used"] = bool(clips)
     script["_broll_pexels"] = bool(clips) and bool(os.environ.get("PEXELS_API_KEY"))
+    script["_broll_pixabay"] = bool(clips) and not os.environ.get("PEXELS_API_KEY") and bool(os.environ.get("PIXABAY_API_KEY"))
     render.thumbnail(video, outdir / "thumbnail.png")
     write_json(outdir / "timeline.json", timeline)
     return video, total

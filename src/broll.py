@@ -7,6 +7,8 @@ and one common colour grade. render.py just lays that clip behind the cards.
 Sources, in this order:
   1. Pexels (free key in .env as PEXELS_API_KEY, https://www.pexels.com/api/) — queries come from the
      script (broll_queries_en per story, hook_broll_query_en for the hook)
+  1b. Pixabay (free key in .env as PIXABAY_API_KEY, https://pixabay.com/api/docs/) — used when there is
+     no Pexels key (Pexels has paused new keys)
   2. your own clips: every *.mp4 / *.mov in assets/broll/ (e.g. Kling clips, or your own footage)
 Without either, the animated gradient background is used.
 
@@ -44,7 +46,7 @@ def _search(query: str, key: str, portrait: bool) -> list[dict]:
     return r.json().get("videos", [])
 
 
-def fetch_clip(query: str, dst: Path, used_ids: set, min_seconds: float = 4.0) -> Path | None:
+def _fetch_pexels(query: str, dst: Path, used_ids: set, min_seconds: float = 4.0) -> Path | None:
     """One Pexels clip for `query` (never the same video twice in an episode)."""
     key = os.environ.get("PEXELS_API_KEY")
     if not key or not query:
@@ -70,6 +72,49 @@ def fetch_clip(query: str, dst: Path, used_ids: set, min_seconds: float = 4.0) -
     except Exception as e:
         log.warning("b-roll '%s' failed: %s", query, e)
     return None
+
+
+PIXABAY_API = "https://pixabay.com/api/videos/"
+
+
+def _fetch_pixabay(query: str, dst: Path, used_ids: set, min_seconds: float = 4.0) -> Path | None:
+    """One Pixabay clip for `query` (landscape mostly; render.py crops it to portrait)."""
+    key = os.environ.get("PIXABAY_API_KEY")
+    if not key or not query:
+        return None
+    try:
+        r = requests.get(PIXABAY_API, timeout=20,
+                         params={"key": key, "q": query[:100], "video_type": "film", "per_page": 20, "safesearch": "true"})
+        r.raise_for_status()
+        hits = [h for h in r.json().get("hits", []) if ("px", h["id"]) not in used_ids and h.get("duration", 0) >= 3]
+        hits.sort(key=lambda h: (h.get("duration", 0) < min_seconds, abs(h.get("duration", 0) - 10)))
+        for h in hits:
+            vids = h.get("videos", {})
+            f = next((vids[k] for k in ("large", "medium", "small") if vids.get(k, {}).get("url")
+                      and vids[k].get("height", 0) >= 720), None)
+            if not f:
+                continue
+            with requests.get(f["url"], stream=True, timeout=60) as resp:
+                resp.raise_for_status()
+                with open(dst, "wb") as out:
+                    for chunk in resp.iter_content(1 << 16):
+                        out.write(chunk)
+            used_ids.add(("px", h["id"]))
+            log.info("b-roll '%s' → pixabay #%s (%ss)", query, h["id"], h.get("duration"))
+            return dst
+    except Exception as e:
+        log.warning("b-roll '%s' (pixabay) failed: %s", query, e)
+    return None
+
+
+def fetch_clip(query: str, dst: Path, used_ids: set, min_seconds: float = 4.0) -> Path | None:
+    """Pexels first, then Pixabay."""
+    return (_fetch_pexels(query, dst, used_ids, min_seconds)
+            or _fetch_pixabay(query, dst, used_ids, min_seconds))
+
+
+def has_stock_key() -> bool:
+    return bool(os.environ.get("PEXELS_API_KEY") or os.environ.get("PIXABAY_API_KEY"))
 
 
 def local_clips(cfg: dict) -> list[Path]:
@@ -130,10 +175,10 @@ def fetch_all(cfg: dict, script: dict, spans: list, workdir: Path) -> dict[str, 
     """{section: ready-made clip} for the hook and every story (the outro stays clean)."""
     if not (cfg.get("broll") or {}).get("enabled", True):
         return {}
-    have_key = bool(os.environ.get("PEXELS_API_KEY"))
+    have_key = has_stock_key()
     local = local_clips(cfg)
     if not have_key and not local:
-        log.info("no PEXELS_API_KEY and no clips in assets/broll → animated background only")
+        log.info("no PEXELS/PIXABAY key and no clips in assets/broll → animated background only")
         return {}
     out, used = {}, set()
     for name, a, b in spans:

@@ -12,6 +12,7 @@
 """
 import argparse
 import logging
+import os
 import shutil
 import sys
 import traceback
@@ -36,7 +37,7 @@ def publish_text(script: dict) -> str:
     lines = [script["title_fr"], "", script.get("description", ""), "", "Sources :"]
     for i, s in enumerate(script["stories"], 1):
         lines.append(f"{i}. {s['headline_fr']} — {s['source']} : {s['url']}")
-    if script.get("_broll_used"):
+    if script.get("_broll_pexels"):
         lines += ["", "Vidéos d'illustration : Pexels"]
     lines += ["", " ".join(script.get("hashtags", ["#IA", "#AI"]))]
     return "\n".join(lines) + "\n"
@@ -91,7 +92,7 @@ def make_video(cfg, script: dict, outdir: Path, date_fr: str, reuse_voice: bool 
     ass = work / f"subtitles_{burn}.ass"
     subtitles.write_ass(cues[burn], ass, cfg, hook_end=hook_end)
     layers = visuals.build_cards(cfg, script, date_fr, work)
-    clips = broll.fetch_all(script, spans, work)
+    clips = broll.fetch_all(cfg, script, spans, work)
     avatar_files = avatar.build(cfg, voice, total, work) if cfg.get("_avatar") else None
     mus = None
     m = cfg["video"].get("music", "auto")
@@ -100,8 +101,11 @@ def make_video(cfg, script: dict, outdir: Path, date_fr: str, reuse_voice: bool 
     elif m:
         mus = ROOT / m
     video = outdir / "video.mp4"
-    render.render(cfg, layers, timeline, total, voice, ass, video, music=mus, broll=clips, avatar=avatar_files)
+    sfx = music.whoosh(work / "whoosh.wav") if cfg["video"].get("sfx", True) else None
+    render.render(cfg, layers, timeline, total, voice, ass, video, music=mus, broll=clips, avatar=avatar_files,
+                  sfx=sfx)
     script["_broll_used"] = bool(clips)
+    script["_broll_pexels"] = bool(clips) and bool(os.environ.get("PEXELS_API_KEY"))
     render.thumbnail(video, outdir / "thumbnail.png")
     write_json(outdir / "timeline.json", timeline)
     return video, total

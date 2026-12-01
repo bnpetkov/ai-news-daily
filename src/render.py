@@ -34,7 +34,8 @@ def _esc(p: Path) -> str:
 
 
 def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, out: Path,
-           music: Path | None = None, broll: dict | None = None, avatar: dict | None = None):
+           music: Path | None = None, broll: dict | None = None, avatar: dict | None = None,
+           sfx: Path | None = None):
     v = cfg["video"]
     W, H, fps = v["width"], v["height"], v["fps"]
     cols = v["colors"]["bg"]
@@ -65,16 +66,21 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
                  f"enable='between(t,{a:.3f},{b:.3f})'[{out_l}]")
         last = out_l
 
-    # B-roll behind each story (darkened so text stays readable)
+    # B-roll (hook + stories): one ready-made fast-cut clip per section (src/broll.py), lightly graded,
+    # with a vertical shade (scrim) on top so titles and subtitles stay readable
     for name, a, b in spans:
         if name in broll:
-            k = add("-stream_loop", "-1", "-t", f"{b - a:.3f}", "-i", str(broll[name]))
+            k = add("-i", str(broll[name]))
             d = b - a
-            f.append(f"[{k}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},"
-                     f"eq=brightness=-0.12:saturation=0.85,drawbox=x=0:y=0:w=iw:h=ih:color=black@0.42:t=fill,format=yuva420p,"
-                     f"fade=t=in:st=0:d=0.4:alpha=1,fade=t=out:st={max(0, d - 0.4):.3f}:d=0.4:alpha=1,"
+            fin = "" if name == "hook" else "fade=t=in:st=0:d=0.25:alpha=1,"   # the hook starts on picture, no black frame
+            f.append(f"[{k}:v]scale={W}:{H},fps={fps},drawbox=x=0:y=0:w=iw:h=ih:color=black@0.18:t=fill,format=yuva420p,"
+                     f"{fin}fade=t=out:st={max(0, d - 0.25):.3f}:d=0.25:alpha=1,"
                      f"setpts=PTS-STARTPTS+{a:.3f}/TB[br{k}]")
             overlay(f"br{k}", a, b)
+    if broll and layers.get("scrim"):
+        k = add("-loop", "1", "-framerate", str(fps), "-t", f"{total:.3f}", "-i", str(layers["scrim"]))
+        f.append(f"[{k}:v]format=rgba[scr]")
+        overlay("scr", 0, total)
 
     # drifting particles over the whole video
     k = add("-loop", "1", "-framerate", str(fps), "-t", f"{total:.3f}", "-i", str(part))
@@ -185,14 +191,24 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
     f.append(f"[{last}]ass='{_esc(ass)}':fontsdir='{_esc(ROOT / 'assets' / 'fonts')}'[vout]")
 
     # audio: voice + constant music bed at a fixed loudness (no ducking → pauses are never silent)
+    # + a whoosh just before every scene change
     vi = add("-i", str(voice))
+    labels = [f"[{vi}:a]"]
     if music and Path(music).exists():
         mi = add("-stream_loop", "-1", "-i", str(music))
         lufs = float(v.get("music_lufs", -28))
         f.append(f"[{mi}:a]atrim=0:{total + 1:.3f},aformat=channel_layouts=stereo,lowpass=f=4200,"
                  f"loudnorm=I={lufs}:LRA=7:TP=-9,aresample=48000,"
                  f"afade=t=in:d=1.0,afade=t=out:st={max(0, total - 1.5):.3f}:d=1.5[mu]")
-        f.append(f"[{vi}:a][mu]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]")
+        labels.append("[mu]")
+    if sfx and Path(sfx).exists():
+        for j, (_, a0, _) in enumerate(spans[1:]):
+            si = add("-i", str(sfx))
+            ms = max(0, int((a0 - 0.40) * 1000))
+            f.append(f"[{si}:a]aformat=channel_layouts=stereo,aresample=48000,volume=0.22,adelay={ms}|{ms}[wh{j}]")
+            labels.append(f"[wh{j}]")
+    if len(labels) > 1:
+        f.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:normalize=0,alimiter=limit=0.95[aout]")
         amap = "[aout]"
     else:
         amap = f"{vi}:a"

@@ -100,3 +100,28 @@ def generate(seconds: float, out: Path, seed_text: str = "", bpm: int = 96):
     # The generated music is returned as‑is. The render step applies config["video"]["music_lufs"]
     # via a loudnorm filter so pauses are never silent and the whole bed sits at a constant level.
     return out
+
+
+def whoosh(out: Path, seconds: float = 0.6) -> Path:
+    """Synthesised transition "whoosh": filtered noise that swells and fades, with a sweeping band."""
+    rng = np.random.default_rng(7)
+    n = int(SR * seconds)
+    noise = rng.standard_normal(n).astype(np.float32)
+    t = np.linspace(0, 1, n, dtype=np.float32)
+    # band-pass sweep 400 Hz → 4 kHz via a one-pole filter whose cutoff rises with time
+    fc = 400 + 3600 * t ** 1.5
+    a = np.exp(-2 * np.pi * fc / SR)
+    lp = np.zeros(n, np.float32)
+    y = 0.0
+    for i in range(n):
+        y = (1 - a[i]) * noise[i] + a[i] * y
+        lp[i] = y
+    hp = lp - np.convolve(lp, np.ones(64, np.float32) / 64, mode="same")   # take the rumble out
+    env = np.sin(np.pi * np.clip(t * 1.0, 0, 1)) ** 2 * (0.35 + 0.65 * t)    # swell, peak late, fade
+    x = hp * env
+    x = x / (np.max(np.abs(x)) + 1e-9) * 0.9
+    pcm = (np.stack([x, x], axis=1) * 32767).astype(np.int16)
+    with wave.open(str(out), "wb") as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
+        w.writeframes(pcm.tobytes())
+    return out

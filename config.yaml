@@ -77,6 +77,7 @@ video:
   handle: "@chronoia.suisse"         # shown on the outro card
   logo: true                         # Chrono IA emblem (red ¾ arc + "IA"): animated on the hook, on every card
   hook_tagline: "{n} actus IA · 1 minute chrono"
+  sfx: true                          # whoosh before every scene change
   synthetic_content: true            # AI-generated presenter → meta.json (tick "altered/synthetic" on upload)
   # same closing line (voice + outro card) in every episode
   cta_fr: "Abonne-toi pour ne rien rater de l'IA en 1 minute chrono !"
@@ -94,6 +95,12 @@ video:
   # or a path to your own royalty-free track, e.g. assets/music.mp3
   music: auto
   music_lufs: -28                    # constant, subtle bed (voice is -14 LUFS → music 14 LU below)
+
+# ── Footage behind the hook and the stories ─────────────────
+broll:
+  enabled: true
+  shot_seconds: 2.6                  # a new shot every ~2.6 s (punch zoom + flash on each cut)
+  local_dir: assets/broll            # your own clips (*.mp4): used when there is no PEXELS_API_KEY
 
 # ── Avatar presenter (no lip-sync) ───────────────────────────
 avatar:

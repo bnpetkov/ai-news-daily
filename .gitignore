@@ -9,3 +9,5 @@ assets/voices/*.onnx
 assets/voices/*.onnx.json
 backups/
 *.backup
+assets/broll/*
+!assets/broll/.gitkeep

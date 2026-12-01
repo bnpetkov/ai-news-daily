@@ -234,8 +234,8 @@ def story_card(cfg, idx: int, total: int, headline: str, source: str, path: Path
     for line in lines:
         d.text((110, y), line, font=f, fill=_rgb(c["text"]))
         y += lh
-    bottom = _pill(d, 60, top + box_h + pill_gap, f"Source : {source}", _font("SemiBold", 38), _rgb(c["muted"]),
-                   (255, 255, 255, 34))
+    bottom = _pill(d, 60, top + box_h + pill_gap, f"Source : {source}", _font("SemiBold", 38), _rgb(c["text"], 230),
+                   (10, 10, 12, 175))
     img.save(path)
     return int(bottom)
 
@@ -383,6 +383,23 @@ def progress_bar(cfg, path: Path, h: int = 10):
     return pad  # vertical offset of the bar inside the PNG
 
 
+def scrim(cfg, path: Path):
+    """Vertical shade over the footage: darker at the top (title card) and at the bottom (subtitles +
+    avatar) so the text stays readable, while the middle of the picture stays bright."""
+    v = cfg["video"]
+    W, H = v["width"], v["height"]
+    col = Image.new("L", (1, H))
+    for y in range(H):
+        k = y / (H - 1)
+        top = max(0.0, 1 - k / 0.46) ** 1.25 * 185
+        bot = max(0.0, (k - 0.42) / 0.58) ** 1.2 * 200
+        col.putpixel((0, y), int(min(215, top + bot)))
+    alpha = col.resize((W, H))
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    img.putalpha(alpha)
+    img.save(path)
+
+
 def light_sweep(cfg, path: Path):
     """Soft diagonal light band that sweeps across the screen at each scene change."""
     v, c = cfg["video"], cfg["video"]["colors"]
@@ -400,7 +417,7 @@ def light_sweep(cfg, path: Path):
 
 def build_cards(cfg, script: dict, date_fr: str, workdir: Path) -> dict:
     """Returns {"cards": {section: png}, "figures": {section: (pattern, n, y)}, "particles": png,
-    "progress": (png, y_pad), "sweep": png, "logo": (pattern, n, x, y) | None}."""
+    "progress": (png, y_pad), "sweep": png, "logo": (pattern, n, x, y) | None, "scrim": png}."""
     cards, figures = {}, {}
     p = workdir / "card_hook.png"
     hook_card(cfg, date_fr, len(script["stories"]), p)
@@ -427,5 +444,7 @@ def build_cards(cfg, script: dict, date_fr: str, workdir: Path) -> dict:
     prog_pad = progress_bar(cfg, prog)
     sweep = workdir / "sweep.png"
     light_sweep(cfg, sweep)
+    shade = workdir / "scrim.png"
+    scrim(cfg, shade)
     return {"cards": cards, "figures": figures, "particles": part,
-            "progress": (prog, prog_pad), "sweep": sweep, "logo": logo}
+            "progress": (prog, prog_pad), "sweep": sweep, "logo": logo, "scrim": shade}

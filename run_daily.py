@@ -180,3 +180,7 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
+    if "--force" not in sys.argv and "--dry-run" not in sys.argv:
+        from scripts import publish_video
+        publish_video.main(theme=theme, video_path=output_dir / "final" / "video.mp4", title=theme)

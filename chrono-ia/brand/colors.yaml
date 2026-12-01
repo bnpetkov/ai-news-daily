@@ -1,0 +1,34 @@
+# Chrono-IA Brand Colors
+# Used across all themes as accent overrides
+
+brand:
+  # Core brand colors (Chrono-IA identity)
+  primary: "#C8102E"      # Chrono-IA Red
+  background: "#111111"   # Near-black
+  surface: "#1a1a1a"      # Card background
+  text: "#ffffff"         # White
+  text_muted: "#b8b8b8"   # Muted text
+
+# Theme-specific overrides (used in config.yaml / config_sante.yaml)
+themes:
+  ai:
+    accent: "#7c5cff"     # Purple
+    accent2: "#22d3ee"    # Cyan
+    bg_gradient:
+      - "0x0b1026"
+      - "0x2a1a5e"
+      - "0x0f3460"
+      - "0x1b0b3a"
+    brand_text: "IA EN 1 MINUTE"
+    handle: "@ia1minute"
+
+  sante:
+    accent: "#2dd4bf"     # Teal
+    accent2: "#a3e635"    # Lime
+    bg_gradient:
+      - "0x06281f"
+      - "0x0b3d3a"
+      - "0x0f4c5c"
+      - "0x062a2a"
+    brand_text: "SANTÉ EN 1 MINUTE"
+    handle: "@sante1minute"

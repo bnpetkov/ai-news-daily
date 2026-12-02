@@ -16,7 +16,7 @@ import wave
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from . import music
 from .render import _esc, section_spans
@@ -322,13 +322,60 @@ class Bg:
             img = Image.open(item["path"]).convert("RGB")
             img.thumbnail((2400, 4000))
             self.src, self.size = img, img.size
+            if self.kind == "screenshot":
+                self._card_setup(item.get("source", ""))
         else:  # no footage at all: moving red-black gradient, never a flat card
             col = np.linspace(0, 1, 1280)[:, None, None]
             a, b = np.array([12, 12, 14]), np.array([70, 10, 24])
             self.src = Image.fromarray(np.broadcast_to(a + (b - a) * col, (1280, 720, 3)).astype(np.uint8))
             self.size = (720, 1280)
 
+    CARD = (60, 470, 960, 800)       # x, y, w, h of the article card on screen
+
+    def _card_setup(self, source: str):
+        """Backdrop (brand gradient + faint grid), soft shadow and rounded mask for the article card."""
+        W, H = self.W, self.H
+        cx, cy, cw, ch = self.CARD
+        k = np.linspace(0, 1, H)[:, None, None]
+        a, b = np.array([26, 26, 32]), np.array([120, 16, 40])
+        bgi = Image.fromarray(np.broadcast_to(a + (b - a) * k ** 1.3, (H, W, 3)).astype(np.uint8)).convert("RGBA")
+        gd = ImageDraw.Draw(bgi)
+        for x in range(0, W, 90):
+            gd.line((x, 0, x, H), fill=(255, 255, 255, 10))
+        for y in range(0, H, 90):
+            gd.line((0, y, W, y), fill=(255, 255, 255, 10))
+        sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ImageDraw.Draw(sh).rounded_rectangle((cx, cy + 16, cx + cw, cy + ch + 16), radius=40, fill=(0, 0, 0, 170))
+        bgi.alpha_composite(sh.filter(ImageFilter.GaussianBlur(26)))
+        self.backdrop = bgi
+        m = Image.new("L", (cw, ch), 0)
+        ImageDraw.Draw(m).rounded_rectangle((0, 0, cw - 1, ch - 1), radius=36, fill=255)
+        self.mask = m
+        bar = Image.new("RGBA", (cw, 64), (245, 245, 247, 255))        # browser bar on top of the page
+        bd = ImageDraw.Draw(bar)
+        for j, col in enumerate([(200, 16, 46), (200, 200, 205), (200, 200, 205)]):
+            bd.ellipse((26 + 34 * j, 22, 44 + 34 * j, 40), fill=col)
+        bf = _font("SemiBold", 28)
+        label = source if len(source) <= 34 else source[:33] + "…"
+        bd.rounded_rectangle((160, 12, cw - 40, 52), radius=20, fill=(228, 228, 233, 255))
+        bd.text((190, 32), label, font=bf, fill=(70, 70, 78, 255), anchor="lm")
+        self.bar = bar
+
     def frame(self, p: float, shade: Image.Image, punch: float = 1.0) -> Image.Image:
+        if self.kind == "screenshot":  # bright article card on a brand gradient, slow scroll + slow zoom
+            cx, cy, cw_, ch_ = self.CARD
+            sw, sh_ = self.size
+            vh = ch_ - 64
+            cw = sw / ((1.0 + 0.10 * p) * punch)
+            chh = cw * vh / cw_
+            x0, y0 = (sw - cw) / 2, min(max(0.0, sh_ - chh), max(0.0, sh_ * 0.22 * smooth(p)))
+            page = self.src.resize((cw_, vh), Image.BILINEAR, box=(x0, y0, x0 + cw, y0 + chh)).convert("RGBA")
+            card = Image.new("RGBA", (cw_, ch_), (255, 255, 255, 255))
+            card.paste(self.bar, (0, 0))
+            card.paste(page, (0, 64))
+            out = self.backdrop.copy()
+            out.paste(card, (cx, cy), self.mask)
+            return out.convert("RGB")
         if self.kind == "anim":
             self.src = draw_anim(self.item_anim, p, self.n)
         if self.kind == "screenshot":  # slow scroll down the article + slow zoom in
@@ -364,8 +411,8 @@ def make_shade(cfg, dim: float) -> Image.Image:
     """Top/bottom darkening (text stays readable, the middle stays bright) × dim, as an RGB multiplier."""
     W, H = cfg["video"]["width"], cfg["video"]["height"]
     k = np.linspace(0, 1, H)
-    top = np.clip(1 - k / 0.40, 0, 1) ** 1.25 * 0.62
-    bot = np.clip((k - 0.50) / 0.50, 0, 1) ** 1.2 * 0.66
+    top = np.clip(1 - k / 0.40, 0, 1) ** 1.25 * 0.42
+    bot = np.clip((k - 0.50) / 0.50, 0, 1) ** 1.2 * 0.48
     lum = (1 - np.minimum(0.85, top + bot)) * dim
     a = (np.broadcast_to(lum[:, None], (H, W)) * 255).astype(np.uint8)
     return Image.merge("RGB", [Image.fromarray(a)] * 3)
@@ -455,14 +502,26 @@ def boost_gaps(path: Path, gaps, rms: float = 0.1, db: float = 6.0):
 
 # ── render ───────────────────────────────────────────────────
 def source_pill(cfg, source: str) -> Image.Image:
-    """Source name highlighted in brand red, shown over the article screenshot."""
-    f = _brand_font(84)
-    d = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    tw = d.textlength(source.upper(), font=f)
-    img = Image.new("RGBA", (int(tw + 100), 150), (0, 0, 0, 0))
+    """Source name highlighted in brand red, shown over the article screenshot (always fits the screen)."""
+    W = cfg["video"]["width"]
+    text, maxw = source.upper(), W - 220
+    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    f = fit_brand(text, 84, maxw)
+    lines = [text]
+    if probe.textlength(text, font=f) > maxw:           # still too long at the minimum size → two lines
+        words = text.split()
+        best = min(range(1, len(words)), key=lambda k: abs(len(" ".join(words[:k])) - len(" ".join(words[k:]))),
+                   default=0) if len(words) > 1 else 0
+        lines = [" ".join(words[:best]), " ".join(words[best:])] if best else [text]
+        f = fit_brand(max(lines, key=len), 84, maxw)
+    asc, desc = f.getmetrics()
+    lh = asc + desc
+    tw = max(probe.textlength(x, font=f) for x in lines)
+    img = Image.new("RGBA", (int(tw + 100), int(lh * len(lines) + 50)), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((0, 0, img.width - 1, 149), 40, fill=_rgb(cfg["video"]["colors"]["accent"], 245))
-    d.text((50, 22), source.upper(), font=f, fill=(255, 255, 255, 255))
+    d.rounded_rectangle((0, 0, img.width - 1, img.height - 1), 40, fill=_rgb(cfg["video"]["colors"]["accent"], 245))
+    for k, line in enumerate(lines):
+        d.text((img.width / 2, 25 + k * lh), line, font=f, fill=(255, 255, 255, 255), anchor="ma")
     return img
 
 
@@ -484,7 +543,7 @@ def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, timer,
     brand = Image.new("RGBA", (W, 340), (0, 0, 0, 0))
     _brand(ImageDraw.Draw(brand), cfg, brand)
     chip_f = _font("Bold", 34)
-    shades = {d: make_shade(cfg, d) for d in (0.92, 0.5)}
+    shades = {d: make_shade(cfg, d) for d in (1.0, 0.5)}
     pop_imgs = {i: pop_layer(cfg, p["text"]) for i, p in enumerate(pops) if p["kind"] == "name"}
     pills = {s["item"]["source"]: source_pill(cfg, s["item"]["source"]) for s in shots
              if s["item"]["kind"] == "screenshot"}
@@ -518,7 +577,7 @@ def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, timer,
         s = shots[i]
         nxt = shots[i + 1]["start"] + TR if i + 1 < len(shots) else total
         p = (t - s["start"]) / max(0.1, nxt - s["start"])
-        dim = 0.5 if s["section"] == "outro" else 0.92
+        dim = 0.5 if s["section"] == "outro" else 1.0
         img = bg(i).frame(min(1.0, max(0.0, p)), shades[dim], punch).convert("RGBA")
         sec = s["section"]
         a, _ = spans[sec]
@@ -551,6 +610,8 @@ def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, timer,
             else:  # small chip keeps the story number on screen
                 d = ImageDraw.Draw(img)
                 label = f"{sec[5:].zfill(2)}/{n_stories:02d}  ·  {script['stories'][int(sec[5:]) - 1]['source']}"
+                while d.textlength(label, font=chip_f) > 700 and len(label) > 12:
+                    label = label[:-2].rstrip(" ,.·") + "…" if not label.endswith("…") else label[:-2] + "…"
                 tw = d.textlength(label, font=chip_f)
                 d.rounded_rectangle((70, 262, 70 + tw + 44, 262 + 58), radius=29, fill=(0, 0, 0, 165))
                 d.text((92, 270), label, font=chip_f, fill=(255, 255, 255, 235))

@@ -38,7 +38,8 @@ GENERIC = ["microchip", "data center", "keyboard typing", "robot", "computer scr
 def queries(story: dict, n: int = 8) -> list[str]:
     """Specific first (script's own queries, concepts found in the text), generic tech last."""
     en = " ".join(story.get("sentences_en", []) + [story.get("broll_query_en") or ""]).lower()
-    out = list(story.get("visual_queries_en") or []) + ([story["broll_query_en"]] if story.get("broll_query_en") else [])
+    out = (list(story.get("visual_queries_en") or []) + list(story.get("broll_queries_en") or [])
+           + ([story["broll_query_en"]] if story.get("broll_query_en") else []))
     out += [q for rx, q in CONCEPTS if re.search(rx, en)]
     words = [w for w in re.findall(r"[a-z]{5,}", en) if w not in STOP]
     out += [w for w, _ in Counter(words).most_common(3)]

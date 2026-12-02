@@ -58,30 +58,14 @@ def selftest():
     print("selftest ok")
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--config", type=Path, default=Path("config_v3.yaml"))
-    ap.add_argument("--from-script", type=Path)
-    ap.add_argument("--outdir", type=Path)
-    ap.add_argument("--no-publish", action="store_true")
-    ap.add_argument("--selftest", action="store_true")
-    args = ap.parse_args()
-    if args.selftest:
-        return selftest()
-    if not args.from_script:
-        ap.error("--from-script is required")
-    load_env()
-    cfg = load_config(resolve_config(args.config))
-    cfg["_avatar"] = None
-    outdir = (args.outdir or ROOT / cfg["v3"]["output_dir"]).resolve()
+def build(cfg, script: dict, outdir: Path, publish: bool = True, title: str | None = None):
+    """Render one episode with the v3 engine. Returns (video, total_seconds)."""
+    outdir = Path(outdir).resolve()
     if (outdir / "video.mp4").exists():
-        sys.exit(f"{outdir / 'video.mp4'} already exists — not overwriting")
+        raise FileExistsError(f"{outdir / 'video.mp4'} already exists — not overwriting")
     work = outdir / "_work"
     work.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S",
-                        handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler(outdir / "run.log")])
     t0 = time.monotonic()
-    script = read_json(args.from_script)
     apply_cta(cfg, script)
     voice, timeline, total = tts.build_voiceover(script, work, cfg)
     cues = subtitles.build_cues(timeline, cfg, "fr")
@@ -123,18 +107,46 @@ def main():
     write_json(outdir / "shots.json", [{"section": s["section"], "start": round(s["start"], 2), "end": round(s["end"], 2),
                                         "kind": s["item"].get("anim") or s["item"]["kind"],
                                         "punch": s["punch"]} for s in shots])
-    lines = [script["title_fr"] + " — TEST v3 wow", "", script.get("description", ""), "", "Sources :"]
+    lines = [script["title_fr"], "", script.get("description", ""), "", "Sources :"]
     lines += [f"{i}. {s['headline_fr']} — {s['source']} : {s['url']}" for i, s in enumerate(script["stories"], 1)]
     if credits:
         lines += ["", "Images et vidéos :", *sorted(set(credits))]
     (outdir / "publish.txt").write_text("\n".join([*lines, "", " ".join(script.get("hashtags", []))]) + "\n",
                                         encoding="utf-8")
     n_scene = scene_changes(video)
-    if not args.no_publish:
-        subprocess.run(["python3", str(PUBLIER), "ia-en-1-minute", str(video), cfg["v3"]["publish_title"]], check=True)
+    if publish:
+        subprocess.run(["python3", str(PUBLIER), "ia-en-1-minute", str(video), title or cfg["v3"]["publish_title"]],
+                       check=True)
     log.info("DONE ✔ %s | %.1fs | %d shots (planned cuts %d, ffmpeg scene-detect %d) | sources: %s | footage %.0fs, "
              "render %.0fs, total %.0fs", video, total, len(shots), len(shots) - 1, n_scene,
              ", ".join(sorted(sources)) or "none", t_footage, t_render, time.monotonic() - t0)
+
+    return video, total
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", type=Path, default=Path("config_v3.yaml"))
+    ap.add_argument("--from-script", type=Path)
+    ap.add_argument("--outdir", type=Path)
+    ap.add_argument("--no-publish", action="store_true")
+    ap.add_argument("--selftest", action="store_true")
+    args = ap.parse_args()
+    if args.selftest:
+        return selftest()
+    if not args.from_script:
+        ap.error("--from-script is required")
+    load_env()
+    cfg = load_config(resolve_config(args.config))
+    cfg["_avatar"] = None
+    outdir = (args.outdir or ROOT / cfg["v3"]["output_dir"]).resolve()
+    outdir.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S",
+                        handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler(outdir / "run.log")])
+    try:
+        build(cfg, read_json(args.from_script), outdir, publish=not args.no_publish)
+    except FileExistsError as e:
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

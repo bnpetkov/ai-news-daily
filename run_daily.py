@@ -123,6 +123,8 @@ def main():
                     help="override llm.backend for this run (e.g. to compare with --dry-run)")
     ap.add_argument("--config", type=Path, help="config file (default: config.yaml)")
     ap.add_argument("--keep-work", action="store_true", help="keep intermediate files")
+    ap.add_argument("--engine", choices=["v2", "v3"], help="render engine (default: config video.engine, else v2)")
+    ap.add_argument("--no-publish", action="store_true", help="v3: do not upload to the vidéothèque")
     ap.add_argument("--reuse-voice", action="store_true",
                     help="with --from-script: reuse _work/voice.wav + timeline.json next to the script (no TTS)")
     args = ap.parse_args()
@@ -181,8 +183,19 @@ def main():
                 print(f"\n→ {scriptgen.word_count(script)} mots · écrit par {script['_llm']}\n")
                 return 0
 
+        engine = args.engine or cfg["video"].get("engine", "v2")
+
+        def render_episode(scr):
+            if engine == "v3":
+                import run_v3                                   # v3 "wow" engine (footage + procedural animations)
+                if (outdir / "video.mp4").exists():
+                    (outdir / "video.mp4").unlink()
+                return run_v3.build(cfg, scr, outdir, publish=not (args.no_publish or args.dry_run),
+                                    title=f"Chrono IA · {scr['title_fr']}")
+            return make_video(cfg, scr, outdir, date_fr, reuse_voice=args.reuse_voice)
+
         try:
-            video, total = make_video(cfg, script, outdir, date_fr, reuse_voice=args.reuse_voice)
+            video, total = render_episode(script)
         except tts.TooLong as e:
             if args.from_script:
                 raise
@@ -190,7 +203,7 @@ def main():
             script = scriptgen.write_script(cfg, articles, date_fr, shorter=True)
             script["date"] = day
             write_json(outdir / "script.json", script)
-            video, total = make_video(cfg, script, outdir, date_fr)
+            video, total = render_episode(script)
 
         (outdir / "publish.txt").write_text(publish_text(script), encoding="utf-8")
         write_json(outdir / "meta.json", meta(cfg, script, total))

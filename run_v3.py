@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""TEST v3 'wow' render of an existing script (no LLM call). Does not touch the daily pipeline.
+
+  python run_v3.py --from-script output/2026-12-01/script.json          render + publish to videotheque
+  python run_v3.py --from-script … --outdir /tmp/x --no-publish
+  python run_v3.py --selftest
+"""
+import argparse
+import logging
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from src import footage, music, render_v3, subtitles, tts, visuals
+from run_daily import apply_cta
+from src.render import section_spans
+from src.util import ROOT, load_config, load_env, log, read_json, resolve_config, write_json
+
+PUBLIER = Path.home() / "videotheque" / "publier.py"
+
+
+def scene_changes(video: Path) -> int:
+    r = subprocess.run(["ffmpeg", "-v", "info", "-i", str(video), "-vf", "select='gt(scene,0.25)',showinfo", "-an",
+                        "-f", "null", "-"], capture_output=True, text=True)
+    return len(re.findall(r"pts_time:", r.stderr))
+
+
+def selftest():
+    for a, b in ((0, 3.4), (0.15, 14.9), (10, 12.6), (0, 2.2), (5, 8.0)):
+        starts = [a + 0.37 * k for k in range(int((b - a) / 0.37))]
+        sh = render_v3.split_shots(a, b, starts, 1.5, 2.5)
+        assert sh[0][0] == a and sh[-1][1] == b, sh
+        assert all(y - x >= 1.5 - 1e-6 for x, y in sh) or len(sh) == 1, sh
+        assert all(y - x <= 3.0 + 1e-6 for x, y in sh), sh
+    tl = [{"section": "story1", "words": [{"w": w, "start": 1.0 + i * .9, "end": 1.3 + i * .9} for i, w in
+                                           enumerate("Nvidia a gagné 52 milliards à Washington".split())]}]
+    pops = render_v3.plan_pops(tl, {})
+    assert [p["text"] for p in pops] == ["NVIDIA", "52 milliards", "WASHINGTON"], pops
+    assert footage.queries({"sentences_en": ["Valve cancels its game festival"]})[0] == "video game"
+    assert render_v3.counted("52", 0.5) == "26" and render_v3.counted("2027", 0.5) == "2027"
+    print("selftest ok")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", type=Path, default=Path("config_v3.yaml"))
+    ap.add_argument("--from-script", type=Path)
+    ap.add_argument("--outdir", type=Path)
+    ap.add_argument("--no-publish", action="store_true")
+    ap.add_argument("--selftest", action="store_true")
+    args = ap.parse_args()
+    if args.selftest:
+        return selftest()
+    if not args.from_script:
+        ap.error("--from-script is required")
+    load_env()
+    cfg = load_config(resolve_config(args.config))
+    cfg["_avatar"] = None
+    outdir = (args.outdir or ROOT / cfg["v3"]["output_dir"]).resolve()
+    if (outdir / "video.mp4").exists():
+        sys.exit(f"{outdir / 'video.mp4'} already exists — not overwriting")
+    work = outdir / "_work"
+    work.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S",
+                        handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler(outdir / "run.log")])
+    t0 = time.monotonic()
+    script = read_json(args.from_script)
+    apply_cta(cfg, script)
+    voice, timeline, total = tts.build_voiceover(script, work, cfg)
+    cues = {l: subtitles.build_cues(timeline, cfg, l) for l in ("fr", "en")}
+    for lang, c in cues.items():
+        subtitles.write_srt(c, outdir / f"subtitles_{lang}.srt")
+    subtitles.write_ass(cues["en"], work / "subs.ass", cfg, hook_end=0.0)
+
+    t1 = time.monotonic()
+    media, sources, credits, used = {}, set(), [], set()
+    for i, s in enumerate(script["stories"], 1):
+        items, src = footage.fetch_story(s, work, f"s{i}", used)
+        media[f"story{i}"] = items
+        sources |= src
+        credits += [x["credit"] for x in items if x["credit"]]
+    pool = [x for items in media.values() for x in items]
+    t_footage = time.monotonic() - t1
+
+    shots = render_v3.plan_shots(cfg, timeline, total, media, pool)
+    pops = render_v3.plan_pops(timeline, script)
+    sfx = render_v3.make_sfx(ROOT / "brand" / "sfx")
+    spans = {n: a for n, a, _ in section_spans(timeline, total)}
+    events = [(s["start"] - 0.1, "slam" if s["punch"] else "whoosh") for s in shots[1:]]
+    events += [(spans[n] + render_v3.TR, "slam") for n in spans if n.startswith("story")]
+    events += [(p["t"], "pop") for p in pops]
+    render_v3.build_sfx(events, sfx, total, work / "sfx.wav")
+    render_v3.beat_music(total, work / "bed.wav", script.get("date", "v3"))
+    timer = visuals.timer_frames(cfg, total, work / "timer")
+    visuals.outro_card(cfg, work / "outro.png")
+
+    video, tmp = outdir / "video.mp4", work / "video.mp4"
+    t2 = time.monotonic()
+    render_v3.render(cfg, script, timeline, total, voice, work / "subs.ass", work / "bed.wav", work / "sfx.wav",
+                     media, pool, timer, work / "outro.png", shots, pops, tmp)
+    t_render = time.monotonic() - t2
+    tmp.rename(video)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "1", "-i", str(video), "-frames:v", "1",
+                    str(outdir / "thumbnail.png")], check=True)
+    write_json(outdir / "timeline.json", timeline)
+    write_json(outdir / "shots.json", [{"section": s["section"], "start": round(s["start"], 2), "end": round(s["end"], 2),
+                                        "kind": s["item"]["kind"] if s["item"] else "gradient",
+                                        "punch": s["punch"]} for s in shots])
+    lines = [script["title_fr"] + " — TEST v3 wow", "", script.get("description", ""), "", "Sources :"]
+    lines += [f"{i}. {s['headline_fr']} — {s['source']} : {s['url']}" for i, s in enumerate(script["stories"], 1)]
+    if credits:
+        lines += ["", "Images et vidéos :", *sorted(set(credits))]
+    (outdir / "publish.txt").write_text("\n".join([*lines, "", " ".join(script.get("hashtags", []))]) + "\n",
+                                        encoding="utf-8")
+    n_scene = scene_changes(video)
+    if not args.no_publish:
+        subprocess.run(["python3", str(PUBLIER), "ia-en-1-minute", str(video), cfg["v3"]["publish_title"]], check=True)
+    log.info("DONE ✔ %s | %.1fs | %d shots (planned cuts %d, ffmpeg scene-detect %d) | sources: %s | footage %.0fs, "
+             "render %.0fs, total %.0fs", video, total, len(shots), len(shots) - 1, n_scene,
+             ", ".join(sorted(sources)) or "none", t_footage, t_render, time.monotonic() - t0)
+
+
+if __name__ == "__main__":
+    main()

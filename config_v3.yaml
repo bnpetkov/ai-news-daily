@@ -1,0 +1,135 @@
+# ─────────────────────────────────────────────────────────────
+#  Chrono IA — configuration (YouTube @chronoia.suisse)
+# ─────────────────────────────────────────────────────────────
+
+timezone: Europe/Zurich
+
+# ── News collection ──────────────────────────────────────────
+news:
+  max_age_hours: 36          # only articles newer than this
+  max_candidates: 40         # how many candidates are sent to the LLM
+  history_days: 30           # do not repeat stories used in the last N days
+  stories_per_video: 3
+  min_stories: 2             # below this, no video is made
+  # Keywords used for general tech feeds (filter: true)
+  keywords: [" ai ", "a.i.", "artificial intelligence", "intelligence artificielle", " ia ",
+             "llm", "gpt", "claude", "gemini", "llama", "mistral", "openai", "anthropic",
+             "deepmind", "chatbot", "machine learning", "neural", "agent", "model",
+             "modèle", "nvidia", "copilot", "hugging face", "diffusion", "robot"]
+  feeds:
+    - {name: "TechCrunch",       url: "https://techcrunch.com/category/artificial-intelligence/feed/"}
+    - {name: "The Verge",        url: "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml"}
+    - {name: "VentureBeat",      url: "https://venturebeat.com/category/ai/feed/"}
+    - {name: "Ars Technica",     url: "https://feeds.arstechnica.com/arstechnica/technology-lab", filter: true}
+    - {name: "MIT Tech Review",  url: "https://www.technologyreview.com/topic/artificial-intelligence/feed"}
+    - {name: "OpenAI",           url: "https://openai.com/news/rss.xml"}
+    - {name: "Google DeepMind",  url: "https://deepmind.google/blog/rss.xml"}
+    - {name: "Google AI",        url: "https://blog.google/technology/ai/rss/"}
+    - {name: "Hugging Face",     url: "https://huggingface.co/blog/feed.xml"}
+    - {name: "NVIDIA",           url: "https://blogs.nvidia.com/feed/", filter: true}
+    - {name: "Numerama",         url: "https://www.numerama.com/feed/", filter: true}
+    - {name: "Frandroid",        url: "https://www.frandroid.com/feed", filter: true}
+    - {name: "Le Monde Pixels",  url: "https://www.lemonde.fr/pixels/rss_full.xml", filter: true}
+  hacker_news:
+    enabled: true
+    min_points: 150
+
+# ── Script writing (LLM) ─────────────────────────────────────
+llm:
+  # claude_cli    → uses the `claude` command (Claude Code) already installed on the server
+  # anthropic_api → uses ANTHROPIC_API_KEY from .env
+  # ollama        → local model, free and offline (slower, weaker French, more risk of errors)
+  backend: claude_cli
+  fallback: claude_cli               # used if the main backend fails ("" = none)
+  ollama_model: qwen2.5:3b
+  ollama_url: http://localhost:11434
+  ollama_max_articles: 15
+  ollama_timeout_sec: 2400
+  api_model: claude-sonnet-5-5
+  timeout_sec: 300
+  words_min: 160
+  words_max: 180
+
+# ── Voice ────────────────────────────────────────────────────
+tts:
+  # edge = Microsoft neural voices (free, needs internet) ; piper = local, offline
+  engine: edge
+  fallback: piper
+  # tried in order — the multilingual voices sound the most natural
+  edge_voices: [fr-FR-RemyMultilingualNeural, fr-FR-HenriNeural]
+  # others: fr-FR-VivienneMultilingualNeural (female), fr-FR-DeniseNeural, fr-FR-EloiseNeural
+  edge_rate: "+0%"
+  piper_model: assets/voices/fr_FR-siwis-medium.onnx
+  piper_length_scale: 1.0            # < 1 = faster
+  pause_sentence: 0.22               # seconds between sentences
+  pause_section: 0.45                # seconds between hook / stories / outro
+  pronunciation: true               # apply pronunciation_fr.yaml (spoken text only)
+  max_duration: 59.0
+  max_speedup: 1.12
+
+# ── Look & feel ──────────────────────────────────────────────
+video:
+  width: 1080
+  height: 1920
+  fps: 30
+  crf: 20
+  brand: "CHRONO IA"
+  handle: "@chronoia.suisse"         # shown on the outro card
+  logo: true                         # Chrono IA emblem (red ¾ arc + "IA"): animated on the hook, on every card
+  hook_tagline: "{n} actus IA · 1 minute chrono"
+  sfx: true                          # whoosh before every scene change
+  timer: true                        # chronometer ring (top right) counting the seconds down
+  synthetic_content: false           # true if you add an AI presenter / generated footage → meta.json
+  # same closing line (voice + outro card) in every episode
+  cta_fr: "Abonne-toi pour ne rien rater de l'IA en 1 minute chrono !"
+  cta_en: "Subscribe so you never miss AI news, one minute flat!"
+  transition: 0.45                   # seconds of cross-fade / slide between scenes
+  colors:
+    # Chrono IA: Swiss minimal — near-black, a touch of deep red, red #C8102E accents
+    bg: ["0x0c0c0e", "0x1b1b1f", "0x2b0a12", "0x141417"]
+    accent: "#C8102E"
+    accent2: "#FF3B4F"
+    text: "#ffffff"
+    muted: "#a9a9b0"
+    panel: "#121214"
+  # auto = original music generated every day (no copyright) ; "" = no music ;
+  # or a path to your own royalty-free track, e.g. assets/music.mp3
+  music: auto
+  music_lufs: -28                    # constant, subtle bed (voice is -14 LUFS → music 14 LU below)
+
+# ── Footage behind the hook and the stories ─────────────────
+broll:
+  enabled: true
+  shot_seconds: 2.6                  # a new shot every ~2.6 s (punch zoom + flash on each cut)
+  local_dir: assets/broll            # your own clips (*.mp4): used when there is no PEXELS_API_KEY
+
+# ── Avatar presenter (no lip-sync) ───────────────────────────
+avatar:
+  enabled: false                     # off: footage + big pop captions + chrono timer work better
+  file: assets/avatar/presenter.png  # png/jpg (cut into a circle) or .mp4 (looped) ; missing file → no avatar
+  crop: [428, 40, 520]               # [left, top, side] square around the face in the source image (omit = centre)
+  mode: pop                          # pop = shows on the hook, the first seconds of each story and the outro
+                                     # always = on screen the whole video
+  story_seconds: 3.0                 # pop mode: how long it stays at the start of each story
+  size: 420                          # circle diameter in px (bigger ×1.15 on the hook)
+  position: bottom-center            # subtitles move just above it
+
+subtitles:
+  # "fr" = burned-in French karaoke = the exact words the voice speaks (hook_fr / sentences_fr / outro_fr),
+  #        no English translation is written or required ; only subtitles_fr.srt
+  # "en" = burned-in English (estimated timing) + subtitles_fr.srt and subtitles_en.srt (default)
+  language: en
+  font: Inter
+  size: 82                           # big word-by-word captions
+  pop: true                          # the current word pops (scale 118 % → 100 %)
+  margin_v: 420                      # distance from bottom (keeps clear of TikTok/Reels buttons + key figure)
+  upcoming_color: "#8a8a92"          # karaoke: words not yet spoken (spoken = white, current = accent2)
+  max_chars_line: 22
+  max_lines: 2
+
+# ── v3 "wow" (run_v3.py only) ────────────────────────────────
+v3:
+  shot_min: 1.5                      # seconds — cut on a spoken-word boundary between shot_min and shot_max
+  shot_max: 2.5
+  output_dir: output/2026-12-01-v3
+  publish_title: "IA en 1 minute du 01.12 TEST v3 wow"

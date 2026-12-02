@@ -119,7 +119,7 @@ subtitles:
   # "fr" = burned-in French karaoke = the exact words the voice speaks (hook_fr / sentences_fr / outro_fr),
   #        no English translation is written or required ; only subtitles_fr.srt
   # "en" = burned-in English (estimated timing) + subtitles_fr.srt and subtitles_en.srt (default)
-  language: en
+  language: fr
   font: Inter
   size: 82                           # big word-by-word captions
   pop: true                          # the current word pops (scale 118 % → 100 %)

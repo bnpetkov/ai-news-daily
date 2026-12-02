@@ -1,8 +1,7 @@
 """v3 footage: 4-6 short clips per story, picked from the story's keywords.
 
-Sources, first that answers wins for each query:
-  Pexels (PEXELS_API_KEY) → Pixabay (PIXABAY_API_KEY) → assets/broll/*.mp4 → Wikimedia Commons videos (no key)
-  → Wikimedia Commons photos (no key; the renderer gives them a Ken Burns move)
+Per story: Pixabay clips (PIXABAY_API_KEY) → assets/broll/ clips by tag → procedural animations,
+plus a Playwright screenshot of the article. No clip is used twice in one video.
 Every clip is cut to a 3.2 s, 720x1280 mp4 segment, so the renderer only ever decodes small files.
 """
 import hashlib
@@ -20,9 +19,6 @@ from .util import ROOT, log
 
 UA = "ia1minute-test/3.0 (news video generator)"
 SEG = 3.2
-COMMONS = "https://commons.wikimedia.org/w/api.php"
-LICENSE_OK = re.compile(r"^(CC|Public domain|Copyrighted free use|GPL)", re.I)
-SKIP_TITLE = re.compile(r"trailer|teaser|announcement|intro|logo", re.I)  # titles/logos burnt into the picture
 STOP = set("""the and for with from that this these those have has had will would could been were was are not but about
 after before into over under more most than then now just also who which what when where how why because while amid
 new says said they their there its his her them such only still even much many some other another every each""".split())
@@ -89,7 +85,7 @@ def _segment(src: str, start: float, dst: Path) -> bool:
     cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-i", src, "-t", str(SEG), "-an",
            "-vf", "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30",
            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-pix_fmt", "yuv420p", str(dst)]
-    for attempt in range(3):  # Wikimedia rate-limits bursts (HTTP 429): back off and retry
+    for attempt in range(3):
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
         except (subprocess.SubprocessError, OSError) as e:
@@ -103,66 +99,6 @@ def _segment(src: str, start: float, dst: Path) -> bool:
     return False
 
 
-def _commons_get(params: dict) -> dict:
-    for attempt in range(3):
-        r = requests.get(COMMONS, headers={"User-Agent": UA}, params={"format": "json", **params}, timeout=20)
-        if r.status_code == 429:
-            time.sleep(2 * (attempt + 1))
-            continue
-        r.raise_for_status()
-        return r.json()
-    return {}
-
-
-def _credit(meta: dict, page: dict, info: dict) -> str:
-    artist = re.sub(r"<[^>]+>", "", meta.get("Artist", {}).get("value", "")).strip()[:60]
-    lic = meta.get("LicenseShortName", {}).get("value", "")
-    return f"{artist or 'Wikimedia Commons'} ({lic}) {info.get('descriptionurl', '')}"
-
-
-def commons_videos(query: str, used: set) -> list[dict]:
-    """Candidates [{src, seek, credit}] — 480p transcodes, so a 4K file never has to be downloaded."""
-    pages = _commons_get({"action": "query", "generator": "search", "gsrnamespace": 6, "gsrlimit": 10,
-                          "gsrsearch": f"{query} filetype:video", "prop": "videoinfo",
-                          "viprop": "url|size|derivatives|extmetadata|duration"}).get("query", {}).get("pages", {})
-    out = []
-    for p in sorted(pages.values(), key=lambda p: p["index"]):
-        v = p["videoinfo"][0]
-        lic = v.get("extmetadata", {}).get("LicenseShortName", {}).get("value", "")
-        der = {d.get("transcodekey"): d["src"] for d in v.get("derivatives", []) if d.get("src")}
-        src = der.get("480p.vp9.webm") or der.get("360p.mpeg4.mov")
-        dur = v.get("duration", 0)
-        if p["title"] in used or not src or dur < 4 or not LICENSE_OK.match(lic) or SKIP_TITLE.search(p["title"]):
-            continue
-        used.add(p["title"])
-        credit = _credit(v["extmetadata"], p, v)
-        out.append({"src": src, "seek": dur * 0.2 if dur > 8 else 0, "credit": credit})
-        if dur > 60:  # a long video gives a second, different shot
-            out.append({"src": src, "seek": dur * 0.6, "credit": credit})
-        return out
-    return out
-
-
-def commons_photo(query: str, dst: Path, used: set) -> str | None:
-    pages = _commons_get({"action": "query", "generator": "search", "gsrnamespace": 6, "gsrlimit": 12,
-                          "gsrsearch": f"{query} filetype:bitmap", "prop": "imageinfo",
-                          "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 1920}).get("query", {}).get("pages", {})
-    for p in sorted(pages.values(), key=lambda p: p["index"]):
-        i = p["imageinfo"][0]
-        lic = i.get("extmetadata", {}).get("LicenseShortName", {}).get("value", "")
-        if p["title"] in used or i["mime"] != "image/jpeg" or i["width"] < 1200 or not LICENSE_OK.match(lic):
-            continue
-        try:
-            d = requests.get(i["thumburl"], headers={"User-Agent": UA}, timeout=30)
-            d.raise_for_status()
-        except requests.RequestException:
-            continue
-        dst.write_bytes(d.content)
-        used.add(p["title"])
-        return _credit(i["extmetadata"], p, i)
-    return None
-
-
 def _download(url: str, dst: Path) -> Path:
     with requests.get(url, stream=True, timeout=60, headers={"User-Agent": UA}) as r:
         r.raise_for_status()
@@ -172,68 +108,101 @@ def _download(url: str, dst: Path) -> Path:
     return dst
 
 
-def pexels_candidates(query: str, key: str, work: Path, tag: str) -> list[dict]:
-    for portrait in (True, False):
-        for v in broll._search(query, key, portrait):
-            f = broll._pick_file(v)
-            if f and v.get("duration", 0) >= 4:
-                return [{"src": str(_download(f["link"], work / f"{tag}_px.mp4")), "seek": min(1.0, v["duration"] / 4),
-                         "credit": "Pexels"}]
-    return []
-
-
-def pixabay_candidates(query: str, key: str, work: Path, tag: str) -> list[dict]:
+def pixabay_candidates(query: str, key: str, work: Path, tag: str, used: set) -> list[dict]:
     r = requests.get("https://pixabay.com/api/videos/", params={"key": key, "q": query, "per_page": 10}, timeout=20)
     r.raise_for_status()
     for h in r.json().get("hits", []):
         url = (h["videos"].get("medium") or h["videos"].get("small") or {}).get("url")
-        if url and h.get("duration", 0) >= 4:
+        if url and h.get("duration", 0) >= 4 and f"pixabay:{h['id']}" not in used:
+            used.add(f"pixabay:{h['id']}")
             return [{"src": str(_download(url, work / f"{tag}_pb.mp4")), "seek": 0.5, "credit": "Pixabay"}]
     return []
 
 
-def local_candidates() -> list[dict]:
+# local library assets/broll/: tagged by folder (server/x.mp4) or file-name prefix (city-night_02.mp4)
+TAGS = {
+    "server": r"server|data cent|cloud|infrastructure", "code": r"\bcode|coding|software|developer|open.?source|programm",
+    "phone": r"phone|smartphone|\bapps?\b|mobile|setting", "chip": r"\bchips?\b|gpu|semiconductor|processor|nvidia",
+    "robot": r"robot|humanoid|autonom", "data": r"\bdata|privacy|encrypt|training|search history|model",
+    "city-night": r"city|government|regulat|\blaw\b|court", "people-laptop": r"\bwork|job|office|business|users?\b",
+}
+
+
+def clip_tag(rel: Path) -> str | None:
+    if len(rel.parts) > 1:
+        return rel.parts[0] if rel.parts[0] in TAGS else None
+    return next((t for t in sorted(TAGS, key=len, reverse=True) if rel.stem.lower().startswith(t)), None)
+
+
+def local_candidates(story_en: str, used: set) -> list[dict]:
+    """Local clips whose tag matches the story, best match first; never one already used."""
     d = ROOT / "assets" / "broll"
-    return [{"src": str(p), "seek": 0, "credit": ""} for p in sorted(d.glob("*")) if p.suffix.lower() in broll.LOCAL_EXT]
+    if not d.is_dir():
+        return []
+    score = {t: len(re.findall(rx, story_en)) for t, rx in TAGS.items()}
+    clips = [(p, clip_tag(p.relative_to(d))) for p in sorted(d.rglob("*")) if p.suffix.lower() in broll.LOCAL_EXT]
+    clips = sorted(((p, t) for p, t in clips if t and score[t] and str(p) not in used), key=lambda x: -score[x[1]])
+    used.update(str(p) for p, _ in clips[:2])
+    return [{"src": str(p), "seek": 0, "credit": ""} for p, _ in clips[:2]]
 
 
-def fetch_story(story: dict, work: Path, tag: str, used: set, want: int = 6) -> tuple[list[dict], set]:
-    """→ ([{path, kind: clip|image, credit}], sources used)."""
-    px, pb = os.environ.get("PEXELS_API_KEY"), os.environ.get("PIXABAY_API_KEY")
+# procedural animations drawn by render_v3.Anim, picked from the story's words (first match first)
+ANIMS = [(r"encrypt|cipher|homomorph|padlock", "lock"), (r"privacy|setting|opt.?out|protect", "toggle"),
+         (r"\bcode|software|developer|server|open.?source", "code"), (r".", "chart")]
+
+
+def anims_for(story_en: str) -> list[str]:
+    first = next(a for rx, a in ANIMS if re.search(rx, story_en))
+    return [first] + [a for _, a in ANIMS if a != first]
+
+
+def screenshot(url: str, dst: Path) -> Path | None:
+    """Phone-sized screenshot of the article top (Playwright, headless Chromium) or None."""
+    pw = Path.home() / ".npm" / "_npx"
+    core = next(iter(sorted(pw.glob("*/node_modules/playwright-core"))), None)
+    chrome = next(iter(sorted((Path.home() / ".cache" / "ms-playwright").glob(
+        "chromium_headless_shell-*/*/chrome-headless-shell"), reverse=True)), None)
+    if not (url and core and chrome):
+        return None
+    r = subprocess.run(["node", str(ROOT / "tools" / "screenshot.cjs"), url, str(dst)], capture_output=True, text=True,
+                       timeout=90, env={**os.environ, "PW_CORE": str(core), "PW_CHROME": str(chrome)})
+    if r.returncode or not dst.exists():
+        log.warning("screenshot %s failed: %s", url, r.stderr.strip()[:150])
+        return None
+    return dst
+
+
+def fetch_story(story: dict, work: Path, tag: str, used: set, want: int = 2) -> tuple[list[dict], set]:
+    """→ ([{path, kind: clip|screenshot|anim, ...}], sources used). Order = shot order inside the story:
+    clip, article screenshot, animation, clip, … ; Pixabay first, then assets/broll/ by tag, then animations."""
+    pb = os.environ.get("PIXABAY_API_KEY")
+    en = " ".join(story.get("sentences_en", []) + [story.get("broll_query_en") or "", story.get("headline_fr", "")]).lower()
     cands, sources = [], set()
-    for qi, q in enumerate(queries(story)):
-        if len(cands) >= want + 2:
+    for qi, q in enumerate(queries(story) if pb else []):
+        if len(cands) >= want:
             break
-        for name, fn in (("pexels", lambda: pexels_candidates(q, px, work, f"{tag}{qi}") if px else []),
-                         ("pixabay", lambda: pixabay_candidates(q, pb, work, f"{tag}{qi}") if pb else []),
-                         ("commons-video", lambda: commons_videos(q, used))):
-            try:
-                got = fn()
-            except Exception as e:
-                log.warning("%s '%s' failed: %s", name, q, str(e)[:150])
-                continue
-            if got:
-                log.info("footage '%s' → %s (%d)", q, name, len(got))
-                cands += got
-                sources.add(name)
-                break
-    if not px and not pb:
-        cands = (local_candidates() + cands)
-    done = [(c, _segment(c["src"], c["seek"], work / f"{tag}_{i}.mp4")) for i, c in enumerate(cands)]  # one at a time
-    items = [{"path": work / f"{tag}_{i}.mp4", "kind": "clip", "credit": c["credit"]}
-             for i, (c, ok) in enumerate(done) if ok][:want]
-    for q in queries(story):  # photos top the list up to 4 shots when clips are scarce
-        if len(items) >= 4:
-            break
-        dst = work / f"{tag}_photo{len(items)}.jpg"
         try:
-            credit = commons_photo(q, dst, used)
+            got = pixabay_candidates(q, pb, work, f"{tag}{qi}", used)
         except Exception as e:
-            log.warning("photo '%s' failed: %s", q, str(e)[:150])
+            log.warning("pixabay '%s' failed: %s", q, type(e).__name__)  # never the URL: it carries the key
             continue
-        if credit:
-            items.append({"path": dst, "kind": "image", "credit": credit})
-            sources.add("commons-photo")
-    log.info("%s: %d clips + %d photos", tag, sum(i["kind"] == "clip" for i in items),
-             sum(i["kind"] == "image" for i in items))
+        if got:
+            log.info("footage '%s' → pixabay", q)
+            cands += got
+            sources.add("pixabay")
+    if len(cands) < want:
+        got = local_candidates(en, used)[:want - len(cands)]
+        cands += got
+        sources |= {"local"} if got else set()
+    done = [(c, _segment(c["src"], c["seek"], work / f"{tag}_{i}.mp4")) for i, c in enumerate(cands)]  # one at a time
+    clips = [{"path": work / f"{tag}_{i}.mp4", "kind": "clip", "credit": c["credit"]} for i, (c, ok) in enumerate(done) if ok]
+    anims = [{"path": None, "kind": "anim", "anim": a, "credit": ""} for a in anims_for(en)]
+    shot = screenshot(story.get("url", ""), work / f"{tag}_page.png") if story.get("url") else None
+    # 3rd shot: the first two sit under the story title card
+    rest = clips[:1] + anims[:1] + clips[1:] + anims[1:]
+    items = rest[:2] + ([{"path": shot, "kind": "screenshot", "source": story.get("source", ""), "credit": ""}]
+                        if shot else []) + rest[2:]
+    sources |= {"screenshot"} if shot else set()
+    sources |= {"procedural"}
+    log.info("%s: %d clips, screenshot %s, anims %s", tag, len(clips), bool(shot), [a["anim"] for a in anims])
     return items, sources

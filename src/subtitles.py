@@ -81,16 +81,18 @@ def write_srt(cues, path: Path):
     path.write_text("\n".join(out), encoding="utf-8")
 
 
-def write_ass(cues, path: Path, cfg: dict, hook_end: float = 0.0):
+def write_ass(cues, path: Path, cfg: dict, hook_end: float = 0.0, key=None):
     """Karaoke: one ASS event per spoken word. Already-spoken words are white, the current word is
     highlighted in the accent colour, upcoming words are dimmed (subtitles.upcoming_color).
     With the avatar (cfg["_avatar"]) the subtitles sit just above it; during the hook (t < hook_end)
-    they keep the normal position, under the big centred avatar."""
+    they keep the normal position, under the big centred avatar.
+    key(word, previous_word) → True: the word is shown in brand red (accent) once spoken."""
     v, s = cfg["video"], cfg["subtitles"]
     av = cfg.get("_avatar")
     margin = av["sub_margin_v"] if av else s["margin_v"]
     hook_margin = av["hook_sub_margin_v"] if av else s["margin_v"]
     hi, dim = _ass_color(v["colors"]["accent2"]), _ass_color(s.get("upcoming_color", "#8c93b8"))
+    kc = _ass_color(v["colors"]["accent"])
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {v['width']}
@@ -115,16 +117,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             b = flat[i + 1]["start"] if i + 1 < len(flat) else c["end"]
             if b - a < 0.01:
                 continue
-            parts, k = [], 0
+            parts, k, prev = [], 0, ""
             for li, line in enumerate(c["lines"]):
                 toks = []
                 for x in line:
                     txt = x["w"].replace("{", "(").replace("}", ")")
+                    spoken = kc if key and key(x["w"], prev) else ("&HFFFFFF&" if key else hi)
+                    prev = x["w"]
                     if k < i:
-                        toks.append(f"{{\\1c&HFFFFFF&}}{txt}")
+                        toks.append(f"{{\\1c{spoken if key else '&HFFFFFF&'}}}{txt}")
                     elif k == i:
                         pop = r"\fscx120\fscy120\t(0,110,\fscx100\fscy100)" if s.get("pop") else ""
-                        toks.append(f"{{\\1c{hi}{pop}}}{txt}")
+                        toks.append(f"{{\\1c{spoken}{pop}}}{txt}")
                     else:
                         toks.append(f"{{\\1c{dim}}}{txt}")
                     k += 1

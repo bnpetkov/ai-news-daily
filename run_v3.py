@@ -40,6 +40,21 @@ def selftest():
     assert [p["text"] for p in pops] == ["NVIDIA", "52 milliards", "WASHINGTON"], pops
     assert footage.queries({"sentences_en": ["Valve cancels its game festival"]})[0] == "video game"
     assert render_v3.counted("52", 0.5) == "26" and render_v3.counted("2027", 0.5) == "2027"
+    assert render_v3.is_key("Amazon", "") and render_v3.is_key("626", "") and render_v3.is_key("open‑source", "a")
+    assert not render_v3.is_key("Il", "bloque.") and render_v3.is_key("Ergo,", "publié")
+    tl2 = [{"section": "hook", "words": [{"w": "a", "start": 0, "end": 1}]},
+           {"section": "story1", "words": [{"w": "b", "start": 1.6, "end": 2}]}]
+    assert render_v3.section_gaps(tl2) == [(1, 1.6)]
+    clip = {"kind": "clip", "path": "x"}
+    sh = render_v3.plan_shots({"v3": {"shot_min": 2, "shot_max": 3, "hook_min": .5, "hook_max": .9}},
+                              [{"section": "story1", "start": 0.5, "end": 11.8,
+                                "words": [{"w": "w", "start": t / 2, "end": t / 2 + .3}
+                                                               for t in range(1, 24)]}], 12, {"story1": [clip]})
+    assert [s["item"] is clip for s in sh].count(True) == 1 and len(sh) >= 4, sh  # never repeated
+    assert all(a["item"].get("anim") != b["item"].get("anim") for a, b in zip(sh, sh[1:]) if a["item"].get("anim")), sh
+    assert footage.clip_tag(Path("city-night_02.mp4")) == "city-night" and footage.clip_tag(Path("robot/a.mp4")) == "robot"
+    assert footage.anims_for("google lets you opt out of ai training")[0] == "toggle"
+    assert footage.anims_for("llama runs on encrypted data")[0] == "lock"
     print("selftest ok")
 
 
@@ -69,10 +84,9 @@ def main():
     script = read_json(args.from_script)
     apply_cta(cfg, script)
     voice, timeline, total = tts.build_voiceover(script, work, cfg)
-    cues = {l: subtitles.build_cues(timeline, cfg, l) for l in ("fr", "en")}
-    for lang, c in cues.items():
-        subtitles.write_srt(c, outdir / f"subtitles_{lang}.srt")
-    subtitles.write_ass(cues["en"], work / "subs.ass", cfg, hook_end=0.0)
+    cues = subtitles.build_cues(timeline, cfg, "fr")
+    subtitles.write_srt(cues, outdir / "subtitles_fr.srt")
+    subtitles.write_ass(cues, work / "subs.ass", cfg, hook_end=0.0, key=render_v3.is_key)
 
     t1 = time.monotonic()
     media, sources, credits, used = {}, set(), [], set()
@@ -81,32 +95,33 @@ def main():
         media[f"story{i}"] = items
         sources |= src
         credits += [x["credit"] for x in items if x["credit"]]
-    pool = [x for items in media.values() for x in items]
     t_footage = time.monotonic() - t1
 
-    shots = render_v3.plan_shots(cfg, timeline, total, media, pool)
+    shots = render_v3.plan_shots(cfg, timeline, total, media)
     pops = render_v3.plan_pops(timeline, script)
     sfx = render_v3.make_sfx(ROOT / "brand" / "sfx")
     spans = {n: a for n, a, _ in section_spans(timeline, total)}
     events = [(s["start"] - 0.1, "slam" if s["punch"] else "whoosh") for s in shots[1:]]
     events += [(spans[n] + render_v3.TR, "slam") for n in spans if n.startswith("story")]
     events += [(p["t"], "pop") for p in pops]
+    events += [(s["start"] + 0.3, "pop") for s in shots if s["item"]["kind"] == "screenshot"]
     render_v3.build_sfx(events, sfx, total, work / "sfx.wav")
     render_v3.beat_music(total, work / "bed.wav", script.get("date", "v3"))
+    render_v3.boost_gaps(work / "bed.wav", render_v3.section_gaps(timeline))
     timer = visuals.timer_frames(cfg, total, work / "timer")
     visuals.outro_card(cfg, work / "outro.png")
 
     video, tmp = outdir / "video.mp4", work / "video.mp4"
     t2 = time.monotonic()
     render_v3.render(cfg, script, timeline, total, voice, work / "subs.ass", work / "bed.wav", work / "sfx.wav",
-                     media, pool, timer, work / "outro.png", shots, pops, tmp)
+                     media, timer, work / "outro.png", shots, pops, tmp)
     t_render = time.monotonic() - t2
     tmp.rename(video)
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "1", "-i", str(video), "-frames:v", "1",
                     str(outdir / "thumbnail.png")], check=True)
     write_json(outdir / "timeline.json", timeline)
     write_json(outdir / "shots.json", [{"section": s["section"], "start": round(s["start"], 2), "end": round(s["end"], 2),
-                                        "kind": s["item"]["kind"] if s["item"] else "gradient",
+                                        "kind": s["item"].get("anim") or s["item"]["kind"],
                                         "punch": s["punch"]} for s in shots])
     lines = [script["title_fr"] + " — TEST v3 wow", "", script.get("description", ""), "", "Sources :"]
     lines += [f"{i}. {s['headline_fr']} — {s['source']} : {s['url']}" for i, s in enumerate(script["stories"], 1)]

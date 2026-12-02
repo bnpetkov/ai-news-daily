@@ -45,18 +45,27 @@ def split_shots(a: float, b: float, starts: list[float], lo: float, hi: float) -
     return list(zip(cuts, cuts[1:] + [b]))
 
 
-def plan_shots(cfg, timeline, total, media: dict, pool: list) -> list[dict]:
-    lo, hi = cfg["v3"]["shot_min"], cfg["v3"]["shot_max"]
+ANIM_KINDS = ("code", "toggle", "lock", "chart")
+
+
+def plan_shots(cfg, timeline, total, media: dict) -> list[dict]:
+    """Items are used in order and never twice; once a section runs out, procedural animations fill in."""
     shots = []
     for name, a, b in section_spans(timeline, total):
+        lo, hi = (cfg["v3"]["hook_min"], cfg["v3"]["hook_max"]) if name == "hook" else (cfg["v3"]["shot_min"],
+                                                                                        cfg["v3"]["shot_max"])
         starts = [w["start"] for s in timeline if s["section"] == name for w in s.get("words", [])]
-        items = media.get(name) or pool
-        k0 = 0
+        items = media.get(name, [])
         for k, (s, e) in enumerate(split_shots(a, b, starts, lo, hi)):
-            items_k = items or [None]
-            shots.append({"n": len(shots), "section": name, "start": s, "end": e, "first": k == 0,
-                          "item": items_k[(k + k0) % len(items_k)], "dir": 1 if len(shots) % 2 else -1,
+            item = items[k] if k < len(items) else {"kind": "anim", "anim": ANIM_KINDS[len(shots) % 4]}
+            shots.append({"n": len(shots), "section": name, "start": s, "end": e, "first": k == 0, "item": item,
+                          "dir": 1 if len(shots) % 2 else -1,
                           "punch": k > 0 and k % 3 == 0})  # every 4th shot of a section: zoom-punch, not whip
+    for i in range(1, len(shots)):  # never the same animation twice in a row
+        cur, prev = shots[i]["item"].get("anim"), shots[i - 1]["item"].get("anim")
+        if cur and cur == prev:
+            nxt = shots[i + 1]["item"].get("anim") if i + 1 < len(shots) else None
+            shots[i]["item"] = {**shots[i]["item"], "anim": next(a for a in ANIM_KINDS if a not in (cur, nxt))}
     return shots
 
 
@@ -75,7 +84,8 @@ def plan_pops(timeline, script) -> list[dict]:
             if re.search(r"\d", txt):
                 kind = "number"
                 if i + 1 < len(words) and words[i + 1]["w"].strip(".,!?") in {"%", "$", "€", "milliards", "millions",
-                                                                              "dollars", "euros"}:
+                                                                              "dollars", "euros", "Go", "To", "Mo",
+                                                                              "token", "tokens"}:
                     txt += " " + words[i + 1]["w"].strip(".,!?")
             elif low in BRANDS or (i > 0 and txt[0].isupper() and len(txt) >= 5 and txt.upper() != txt
                                    and not words[i - 1]["w"].endswith((".", "!", "?"))):
@@ -87,6 +97,18 @@ def plan_pops(timeline, script) -> list[dict]:
             pops.append({"t": w["start"], "text": txt.upper() if kind == "name" else txt, "kind": kind})
             last = w["start"]
     return pops[:9]
+
+
+KEY_TERMS = {"open", "source", "open-source", "open‑source", "chiffré", "chiffrées", "chiffrés", "chiffrement",
+             "homomorphie", "encrypted", "ia", "l'ia", "l’ia"}
+
+
+def is_key(word: str, prev: str) -> bool:
+    """Brand-red caption word: numbers, company / product names, key terms."""
+    w = word.strip(".,!?:;«»\"()")
+    low = w.lower()
+    return bool(w) and (bool(re.search(r"\d", w)) or low in BRANDS or low in KEY_TERMS
+                        or (w[0].isupper() and len(w) >= 3 and bool(prev) and not prev.endswith((".", "!", "?", ":"))))
 
 
 # ── easing / drawing helpers ─────────────────────────────────
@@ -205,19 +227,100 @@ def hook_text(cfg, img, words: list[dict], t: float, a: float):
     paste_c(img, layer, W / 2, y0 + layer.height / 2, slam)
 
 
+# ── procedural animations (720x1280, drawn per frame; p = 0..1 through the shot) ──
+RED, DARK, GREY = (200, 16, 46), (14, 14, 17), (70, 70, 78)
+CODE = ["def train(model, data):", "  for batch in data:", "    loss = model(batch)", "    loss.backward()",
+        "  return model", "", "$ deploy --open-source", "> upload ✓", "> serving tokens…"]
+
+
+def _mono(size):
+    from PIL import ImageFont
+    try:
+        return ImageFont.truetype("DejaVuSansMono-Bold.ttf", size)
+    except OSError:
+        return _font("Bold", size)
+
+
+def draw_anim(kind: str, p: float, seed: int) -> Image.Image:
+    img = Image.new("RGB", (720, 1280), DARK)
+    d = ImageDraw.Draw(img)
+    rng = np.random.default_rng(seed)
+    for _ in range(40):  # faint dots so the frame is never flat
+        x, y = rng.integers(0, 720), rng.integers(0, 1280)
+        d.ellipse((x, y, x + 3, y + 3), fill=(40, 40, 48))
+    if kind == "code":  # code typing + blinking server lights
+        f, n = _mono(30), int(p * 1.6 * sum(len(l) for l in CODE))
+        for i, line in enumerate(CODE):
+            shown, n = line[:max(0, n)], n - len(line)
+            d.text((50, 300 + i * 52), shown, font=f, fill=RED if shown.startswith((">", "$")) else (230, 230, 235))
+            if 0 < len(shown) < len(line):  # cursor on the line being typed
+                x = 52 + d.textlength(shown, font=f)
+                d.rectangle((x, 302 + i * 52, x + 18, 334 + i * 52), fill=RED)
+        for r in range(6):  # rack
+            y = 860 + r * 58
+            d.rounded_rectangle((90, y, 630, y + 46), 8, fill=(28, 28, 34), outline=GREY)
+            for k in range(8):
+                on = (int(p * 30) + r * 3 + k * 5 + seed) % 7 < 3
+                d.ellipse((120 + k * 26, y + 17, 132 + k * 26, y + 29), fill=RED if on else (50, 50, 58))
+    elif kind == "toggle":  # phone: training switch turns off, then a shield closes around the profile
+        d.rounded_rectangle((170, 200, 550, 1000), 50, outline=(230, 230, 235), width=8)
+        d.text((215, 290), "Entraînement IA", font=_font("Bold", 34), fill=(230, 230, 235))
+        e = smooth((p - 0.15) / 0.2)
+        d.rounded_rectangle((230, 370, 490, 470), 50, fill=tuple(int(RED[i] * (1 - e) + GREY[i] * e) for i in range(3)))
+        cx = 440 - 160 * e
+        d.ellipse((cx - 42, 378, cx + 42, 462), fill=(245, 245, 248))
+        d.ellipse((310, 600, 410, 700), fill=(230, 230, 235))
+        d.pieslice((260, 710, 460, 910), 180, 360, fill=(230, 230, 235))
+        s = smooth((p - 0.45) / 0.35)
+        if s > 0:  # shield outline drawn progressively
+            pts = [(360, 540), (500, 590), (490, 790), (360, 900), (230, 790), (220, 590), (360, 540)]
+            d.line(pts[:max(2, int(len(pts) * s + 1))], fill=RED, width=14, joint="curve")
+    elif kind == "lock":  # bits fall into a padlock that snaps shut
+        f = _mono(34)
+        for c in range(12):
+            for r in range(8):
+                y = (r * 90 + p * 900 + c * 37) % 760 + 120
+                if y < 640:
+                    d.text((40 + c * 56, y), "01"[(c + r + seed) % 2], font=f, fill=(90, 90, 100) if y < 560 else RED)
+        close = smooth((p - 0.5) / 0.2)
+        lift = int(60 * (1 - close))
+        d.arc((250, 560 - lift, 470, 780 - lift), 180, 360, fill=(230, 230, 235), width=26)
+        d.line((262, 670 - lift, 262, 760), fill=(230, 230, 235), width=26)
+        d.line((458, 670 - lift, 458, 700 + 60 * close), fill=(230, 230, 235), width=26)
+        d.rounded_rectangle((200, 740, 520, 1010), 30, fill=RED if close >= 1 else (230, 230, 235))
+        d.ellipse((340, 830, 380, 870), fill=DARK)
+        d.rectangle((352, 860, 368, 930), fill=DARK)
+    else:  # rising chart
+        for x in range(80, 680, 60):
+            d.line((x, 300, x, 1000), fill=(32, 32, 38), width=2)
+        vals = [0.18, 0.26, 0.24, 0.38, 0.45, 0.43, 0.6, 0.72, 0.85, 0.97]
+        k = p * 1.3 * len(vals)
+        for i, v in enumerate(vals):
+            h = 640 * v * smooth(k - i)
+            d.rectangle((90 + i * 56, 1000 - h, 130 + i * 56, 1000), fill=RED if i == len(vals) - 1 else (70, 70, 80))
+        pts = [(110 + i * 56, 1000 - 640 * v - 30) for i, v in enumerate(vals) if k - i > 1]
+        if len(pts) > 1:
+            d.line(pts, fill=(245, 245, 248), width=8, joint="curve")
+    return img
+
+
 # ── backgrounds ──────────────────────────────────────────────
 class Bg:
     """One shot's picture: clip frames or a photo, always moving (zoom + pan)."""
     def __init__(self, item, W, H, fps, n):
         self.W, self.H, self.n, self.proc, self.src = W, H, n, None, None
-        if item and item["kind"] == "clip":
+        self.item_anim = (item or {}).get("anim")
+        self.kind = item["kind"] if item else None
+        if self.kind == "anim":
+            self.size = (720, 1280)
+        elif self.kind == "clip":
             self.proc = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(item["path"]), "-f", "rawvideo",
                                           "-pix_fmt", "rgb24", "-s", "720x1280", "-r", str(fps), "-"],
                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             self.size = (720, 1024)  # top 80 %: Commons clips often have subtitles burnt into the bottom
         elif item:
             img = Image.open(item["path"]).convert("RGB")
-            img.thumbnail((2400, 2400))
+            img.thumbnail((2400, 4000))
             self.src, self.size = img, img.size
         else:  # no footage at all: moving red-black gradient, never a flat card
             col = np.linspace(0, 1, 1280)[:, None, None]
@@ -226,6 +329,15 @@ class Bg:
             self.size = (720, 1280)
 
     def frame(self, p: float, shade: Image.Image, punch: float = 1.0) -> Image.Image:
+        if self.kind == "anim":
+            self.src = draw_anim(self.item_anim, p, self.n)
+        if self.kind == "screenshot":  # slow scroll down the article + slow zoom in
+            sw, sh = self.size
+            cw = sw / ((1.0 + 0.12 * p) * punch)
+            ch = cw * self.H / self.W
+            x0, y0 = (sw - cw) / 2, min(sh - ch, max(0.0, sh * 0.22 * smooth(p)))
+            return ImageChops.multiply(self.src.resize((self.W, self.H), Image.BILINEAR,
+                                                       box=(x0, y0, x0 + cw, y0 + ch)), shade)
         if self.proc:
             raw = self.proc.stdout.read(720 * 1280 * 3)
             if len(raw) == 720 * 1280 * 3:
@@ -319,8 +431,47 @@ def beat_music(total: float, out: Path, seed: str, bpm: int = 116):
         w.writeframes((mix * 32767).astype(np.int16).tobytes())
 
 
+def section_gaps(timeline) -> list[tuple[float, float]]:
+    """Silences where the voice moves from one section to the next."""
+    segs = [s for s in timeline if s.get("words")]
+    return [(a["words"][-1]["end"], b["words"][0]["start"]) for a, b in zip(segs, segs[1:])
+            if a["section"] != b["section"] and b["words"][0]["start"] - a["words"][-1]["end"] > 0.15]
+
+
+def boost_gaps(path: Path, gaps, rms: float = 0.1, db: float = 6.0):
+    """Music at a fixed level, +db in the gaps between stories (ramped). The voice still ducks it on top."""
+    with wave.open(str(path)) as w:
+        x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32).reshape(-1, 2) / 32767
+    x *= rms / max(1e-6, float(np.sqrt((x ** 2).mean())))
+    t = np.arange(len(x)) / SR
+    env = np.zeros(len(x), np.float32)
+    for a, b in gaps:
+        env = np.maximum(env, np.clip(np.minimum(t - a + 0.1, b + 0.1 - t) / 0.1, 0, 1))
+    x *= (1 + (10 ** (db / 20) - 1) * env)[:, None]
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
+        w.writeframes((np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes())
+
+
 # ── render ───────────────────────────────────────────────────
-def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, pool, timer, outro_png, shots, pops, out):
+def source_pill(cfg, source: str) -> Image.Image:
+    """Source name highlighted in brand red, shown over the article screenshot."""
+    f = _brand_font(84)
+    d = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    tw = d.textlength(source.upper(), font=f)
+    img = Image.new("RGBA", (int(tw + 100), 150), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((0, 0, img.width - 1, 149), 40, fill=_rgb(cfg["video"]["colors"]["accent"], 245))
+    d.text((50, 22), source.upper(), font=f, fill=(255, 255, 255, 255))
+    return img
+
+
+def hook_fact(script) -> str | None:
+    """The most striking number of the episode (first story key figure) for the first 1.5 s."""
+    return next((s["key_figure"]["value"] for s in script["stories"] if s.get("key_figure")), None)
+
+
+def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, timer, outro_png, shots, pops, out):
     v = cfg["video"]
     W, H, fps = v["width"], v["height"], v["fps"]
     c = v["colors"]
@@ -335,6 +486,11 @@ def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, pool, 
     chip_f = _font("Bold", 34)
     shades = {d: make_shade(cfg, d) for d in (0.92, 0.5)}
     pop_imgs = {i: pop_layer(cfg, p["text"]) for i, p in enumerate(pops) if p["kind"] == "name"}
+    pills = {s["item"]["source"]: source_pill(cfg, s["item"]["source"]) for s in shots
+             if s["item"]["kind"] == "screenshot"}
+    fact = hook_fact(script)
+    fact_f = fit_brand(fact.upper(), 330, W - 120) if fact else None
+    fact_story = next((s for s in script["stories"] if s.get("key_figure")), None)
     tm_pat, tm_n, tm_x, tm_y = timer
     tm_cache = [-1, None]
 
@@ -342,7 +498,7 @@ def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, pool, 
            "-i", "-", "-i", str(voice), "-stream_loop", "-1", "-i", str(bed), "-i", str(sfx_wav), "-filter_complex",
            f"[0:v]ass='{_esc(ass)}':fontsdir='{_esc(ROOT / 'assets' / 'fonts')}'[v];"
            "[1:a]aformat=channel_layouts=stereo,asplit[vo][key];"
-           "[2:a]aformat=channel_layouts=stereo,loudnorm=I=-17:TP=-6,aresample=48000[mu];"
+           "[2:a]aformat=channel_layouts=stereo,aresample=48000[mu];"
            "[mu][key]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=300[duck];"
            "[3:a]aformat=channel_layouts=stereo,aresample=48000,volume=0.4[fx];"
            "[vo][duck][fx]amix=inputs=3:duration=first:normalize=0,alimiter=limit=0.95[a]",
@@ -366,7 +522,18 @@ def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, pool, 
         img = bg(i).frame(min(1.0, max(0.0, p)), shades[dim], punch).convert("RGBA")
         sec = s["section"]
         a, _ = spans[sec]
-        if sec == "hook":
+        if sec == "hook" and fact and t < 1.5:  # first 1.5 s: the most surprising number, huge
+            d = ImageDraw.Draw(img)
+            slam = 1 + 0.5 * (1 - out_back(t / 0.3))
+            lay = Image.new("RGBA", (W, 560), (0, 0, 0, 0))
+            ld = ImageDraw.Draw(lay)
+            ld.text((W / 2, 250), fact.upper(), font=fact_f, fill=_rgb(c["accent2"]), anchor="mm", stroke_width=10,
+                    stroke_fill=(0, 0, 0, 235))
+            sub = fit_brand(fact_story["headline_fr"].upper(), 64, W - 140)
+            ld.text((W / 2, 470), fact_story["headline_fr"].upper(), font=sub, fill=(255, 255, 255, 255), anchor="mm",
+                    stroke_width=5, stroke_fill=(0, 0, 0, 235))
+            paste_c(img, lay, W / 2, H * 0.40, slam)
+        elif sec == "hook":
             hook_text(cfg, img, hook_words, t, a)
         elif sec == "outro":
             e = smooth((t - a) / 0.35)
@@ -387,6 +554,10 @@ def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, pool, 
                 tw = d.textlength(label, font=chip_f)
                 d.rounded_rectangle((70, 262, 70 + tw + 44, 262 + 58), radius=29, fill=(0, 0, 0, 165))
                 d.text((92, 270), label, font=chip_f, fill=(255, 255, 255, 235))
+        if s["item"]["kind"] == "screenshot":  # source name pops in over the article
+            lt = t - s["start"] - 0.3
+            if lt > 0:
+                paste_c(img, pills[s["item"]["source"]], W / 2, 820, out_back(lt / 0.3))
         return img
 
     n_total = int(total * fps)
@@ -432,6 +603,9 @@ def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, pool, 
             img.alpha_composite(brand, (0, 0))
         else:
             paste_c(img, emblem(cfg, 230), W / 2, 330, out_back(t / 0.22), 1.0 if t < 0.38 else (0.5 - t) / 0.12)
+        d = ImageDraw.Draw(img, "RGBA")  # thin progress bar along the very top
+        d.rectangle((0, 0, W, 9), fill=(255, 255, 255, 60))
+        d.rectangle((0, 0, int(W * t / total), 9), fill=_rgb(c["accent"]))
         ti = min(tm_n - 1, int(t * 10))
         if ti != tm_cache[0]:
             tm_cache[:] = [ti, Image.open(str(tm_pat) % ti).convert("RGBA")]

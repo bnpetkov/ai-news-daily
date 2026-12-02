@@ -118,9 +118,9 @@ subtitles:
   # "fr" = burned-in French karaoke = the exact words the voice speaks (hook_fr / sentences_fr / outro_fr),
   #        no English translation is written or required ; only subtitles_fr.srt
   # "en" = burned-in English (estimated timing) + subtitles_fr.srt and subtitles_en.srt (default)
-  language: en
+  language: fr
   font: Inter
-  size: 82                           # big word-by-word captions
+  size: 94                           # big word-by-word captions (lower third)
   pop: true                          # the current word pops (scale 118 % → 100 %)
   margin_v: 420                      # distance from bottom (keeps clear of TikTok/Reels buttons + key figure)
   upcoming_color: "#8a8a92"          # karaoke: words not yet spoken (spoken = white, current = accent2)
@@ -129,7 +129,9 @@ subtitles:
 
 # ── v3 "wow" (run_v3.py only) ────────────────────────────────
 v3:
-  shot_min: 1.5                      # seconds — cut on a spoken-word boundary between shot_min and shot_max
-  shot_max: 2.5
-  output_dir: output/2026-12-01-v3
-  publish_title: "IA en 1 minute du 01.12 TEST v3 wow"
+  shot_min: 2.0                      # seconds — cut on a spoken-word boundary between shot_min and shot_max
+  shot_max: 3.0
+  hook_min: 0.5                      # hook: fast cuts
+  hook_max: 0.9
+  output_dir: output/2026-12-02-v3
+  publish_title: "TEST v3 wow 02.12"

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from .render_spans import section_spans
 from .util import ROOT
 
 FONTS = ROOT / "assets" / "fonts"
@@ -240,6 +241,215 @@ def story_card(cfg, idx: int, total: int, headline: str, source: str, path: Path
     return int(bottom)
 
 
+# ── "screens" layout (v4): news as an animated app window ─────────────────────
+SCREEN_FPS = 10                 # the window "types" at 10 fps (ffmpeg repeats frames up to the video fps)
+SCR_W, SCR_H, SCR_PAD = 960, 640, 40
+SCR_X, SCR_Y = 60, 585          # window position in the video (top-left, without the shadow padding)
+
+
+def _domain(url: str) -> str:
+    from urllib.parse import urlparse
+    return (urlparse(url or "").netloc or "").removeprefix("www.")
+
+
+def _points(story: dict) -> list[str]:
+    """Three short on-screen points: `points_fr` from the script, else the sentences cut to ~44 chars."""
+    pts = [str(x).strip() for x in (story.get("points_fr") or []) if str(x).strip()]
+    if len(pts) >= 2:
+        return pts[:3]
+    out = []
+    for sen in story.get("sentences_fr", [])[:3]:
+        sen = sen.strip().rstrip(".")
+        if len(sen) > 46:
+            sen = sen[:46].rsplit(" ", 1)[0] + "…"
+        out.append(sen)
+    return out
+
+
+def _ticks(draw, cfg, idx: int, total: int):
+    c, W = cfg["video"]["colors"], cfg["video"]["width"]
+    gap, x0, x1 = 12, 60, cfg["video"]["width"] - 60
+    seg = (x1 - x0 - gap * (total - 1)) / total
+    for k in range(1, total + 1):
+        a = x0 + (k - 1) * (seg + gap)
+        fill = _rgb(c["accent"]) if k <= idx else (255, 255, 255, 46)
+        draw.rounded_rectangle((a, 100, a + seg, 108), radius=4, fill=fill)
+
+
+def story_card_screens(cfg, idx: int, total: int, headline: str, source: str, path: Path):
+    """Static top part of a story: progress ticks, brand, "NOUVELLE 01 · SOURCE", headline with one
+    highlighted key word. The animated window (screen_frames) sits right below it."""
+    v, c = cfg["video"], cfg["video"]["colors"]
+    W, H = v["width"], v["height"]
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    _glow(img, (W * (0.2 if idx % 2 else 0.8), H * 0.40), 320, c["accent"], alpha=70)
+    d = ImageDraw.Draw(img)
+    _ticks(d, cfg, idx, total)
+    _brand(d, cfg, img)
+    label = f"NOUVELLE {idx:02d} · {source.upper()}"
+    d.rectangle((70, 304, 82, 316), fill=_rgb(c["accent"]))
+    d.text((98, 292), label, font=_font("Bold", 34), fill=_rgb(c["muted"]))
+    f, lines = _fit(d, headline, "ExtraBold", W - 120, 2, 84, 60)
+    words = [w.strip(".,;:!?«»\"'") for w in headline.split()]
+    key = max((w for w in words if len(w) >= 5), key=len, default=(words[-1] if words else ""))
+    asc, desc = f.getmetrics()
+    lh = int((asc + desc) * 1.04)
+    y, done = 345, False
+    sp = d.textlength(" ", font=f)
+    for line in lines:
+        x = 60
+        for w in line.split():
+            tw = d.textlength(w, font=f)
+            if not done and w.strip(".,;:!?«»\"'") == key:
+                d.rounded_rectangle((x - 12, y + 6, x + tw + 12, y + lh - 2), radius=14, fill=_rgb(c["accent"]))
+                done = True
+            d.text((x, y), w, font=f, fill=_rgb(c["text"]))
+            x += tw + sp
+        y += lh
+    img.save(path)
+
+
+def _ease(p: float) -> float:
+    p = max(0.0, min(1.0, p))
+    return 1 - (1 - p) ** 3
+
+
+def screen_frames(cfg, story: dict, idx: int, dur: float, starts: list[float], ends: list[float],
+                  outdir: Path) -> tuple[Path, int, int, int]:
+    """App-window animation for one story, as a PNG sequence at SCREEN_FPS.
+    `starts`/`ends` = when each sentence is spoken, in seconds from the start of the section.
+    The window pops in, the key figure (if any) counts up, then the points are typed one by one, in
+    sync with the voice. Returns (pattern, n_frames, x, y) — x, y = where the PNG goes in the video."""
+    c = cfg["video"]["colors"]
+    outdir.mkdir(parents=True, exist_ok=True)
+    pts = _points(story)
+    kf = story.get("key_figure") if isinstance(story.get("key_figure"), dict) and story["key_figure"].get("value") else None
+    cw, ch = SCR_W + 2 * SCR_PAD, SCR_H + 2 * SCR_PAD + 40
+    # window background (drawn once, 2× for smooth corners)
+    k2 = 2
+    base = Image.new("RGBA", (cw * k2, ch * k2), (0, 0, 0, 0))
+    sh = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle((SCR_PAD * k2, (SCR_PAD + 14) * k2, (SCR_PAD + SCR_W) * k2,
+                                          (SCR_PAD + SCR_H + 14) * k2), radius=36 * k2, fill=(0, 0, 0, 150))
+    base.alpha_composite(sh.filter(ImageFilter.GaussianBlur(22 * k2)))
+    bd = ImageDraw.Draw(base)
+    box = (SCR_PAD * k2, SCR_PAD * k2, (SCR_PAD + SCR_W) * k2, (SCR_PAD + SCR_H) * k2)
+    bd.rounded_rectangle(box, radius=36 * k2, fill=_rgb(c.get("panel", "#121214"), 238),
+                         outline=(255, 255, 255, 34), width=2 * k2)
+    bd.rounded_rectangle((box[0], box[1], box[2], box[1] + 56 * k2), radius=36 * k2, fill=(255, 255, 255, 14))
+    bd.rectangle((box[0] + 2 * k2, box[1] + 36 * k2, box[2] - 2 * k2, box[1] + 56 * k2), fill=(255, 255, 255, 14))
+    for j, col in enumerate([_rgb(c["accent"]), (255, 255, 255, 70), (255, 255, 255, 70)]):
+        cx, cy = (SCR_PAD + 34 + 30 * j) * k2, (SCR_PAD + 28) * k2
+        bd.ellipse((cx - 8 * k2, cy - 8 * k2, cx + 8 * k2, cy + 8 * k2), fill=col)
+    dom = _domain(story.get("url", "")) or story.get("source", "")
+    uf = _font("Medium", 24 * k2)
+    uw = bd.textlength(dom, font=uf)
+    pill_w = uw + 70 * k2
+    px0 = box[0] + (SCR_W * k2 - pill_w) / 2
+    bd.rounded_rectangle((px0, box[1] + 10 * k2, px0 + pill_w, box[1] + 46 * k2), radius=18 * k2, fill=(255, 255, 255, 22))
+    bd.ellipse((px0 + 18 * k2, box[1] + 23 * k2, px0 + 28 * k2, box[1] + 33 * k2), fill=_rgb(c["accent2"]))
+    bd.text((px0 + 40 * k2, box[1] + 28 * k2), dom, font=uf, fill=_rgb(c["muted"]), anchor="lm")
+    base = base.resize((cw, ch), Image.LANCZOS)
+
+    # rows geometry (inside the window, relative to its top-left)
+    y0 = 56 + 18
+    stat_h = 150 if kf else 0
+    if kf:
+        y0_rows = y0 + stat_h + 12
+        row_h = 120
+    else:
+        y0_rows = y0
+        row_h = 170
+    gap = 14
+    row_font_start = 42
+    nf = _font("Bold", 36)
+    parsed = _parse_number(str(kf["value"])) if kf else None
+    vf, lf = _font("Black", 104), _font("SemiBold", 36)
+    tmp = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+    wrapped = []
+    for t in pts:
+        f, lines = _fit(tmp, t, "SemiBold", SCR_W - 116 - 36, 2, row_font_start, 30)
+        wrapped.append((f, lines))
+    n = int(dur * SCREEN_FPS) + 1
+    for i in range(n):
+        t = i / SCREEN_FPS
+        pop = _ease(t / 0.45)
+        img = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        if pop > 0.01:
+            win = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+            win.alpha_composite(base)
+            d = ImageDraw.Draw(win)
+            ox, oy = SCR_PAD, SCR_PAD
+            # key figure counting up
+            if kf and t >= 0.5:
+                p = _ease((t - 0.5) / 0.9)
+                if parsed:
+                    pre, num, decs, sep, post, signed = parsed
+                    txt = f"{pre}{_fmt(num * p, decs, sep, signed)}{post}".strip()
+                else:
+                    txt = str(kf["value"])
+                a = int(255 * min(1.0, (t - 0.5) * 4))
+                d.text((ox + 40, oy + y0 - 6), txt, font=vf, fill=_rgb(c["accent2"], a))
+                tw = d.textlength(txt, font=vf)
+                d.rounded_rectangle((ox + 42, oy + y0 + 112, ox + 42 + max(8, tw * p), oy + y0 + 120), radius=4,
+                                    fill=_rgb(c["accent"], a))
+                lab = str(kf.get("label", ""))
+                if lab:
+                    d.text((ox + 60 + tw, oy + y0 + 62), lab, font=lf, fill=_rgb(c["muted"], a), anchor="lm")
+            active = -1
+            for k, (f, lines) in enumerate(wrapped):
+                st = (starts[k] if k < len(starts) else 99) + 0.05
+                if t < st:
+                    continue
+                active = k
+            for k, (f, lines) in enumerate(wrapped):
+                st = (starts[k] if k < len(starts) else 99) + 0.05
+                if t < st:
+                    continue
+                en = ends[k] if k < len(ends) else st + 3
+                ap = _ease((t - st) / 0.3)
+                ry = y0_rows + k * (row_h + gap)
+                rx = ox + int(60 * (1 - ap))
+                is_act = k == active
+                x0, x1 = rx + 18, rx + SCR_W - 18
+                layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+                ld = ImageDraw.Draw(layer)
+                ld.rounded_rectangle((x0, oy + ry, x1, oy + ry + row_h), radius=24,
+                                     fill=(255, 255, 255, 30 if is_act else 14),
+                                     outline=_rgb(c["accent"], 230) if is_act else (255, 255, 255, 26),
+                                     width=3 if is_act else 2)
+                bx, by = x0 + 22, oy + ry + (row_h - 64) // 2
+                ld.rounded_rectangle((bx, by, bx + 64, by + 64), radius=16,
+                                     fill=_rgb(c["accent"]) if is_act else (255, 255, 255, 40))
+                ld.text((bx + 32, by + 33), str(k + 1), font=nf, fill=(255, 255, 255, 255), anchor="mm")
+                # typewriter, in sync with the sentence being spoken
+                tp = min(1.0, max(0.0, (t - st - 0.1) / max(0.6, min(1.5, (en - st) * 0.55))))
+                shown = int(sum(len(x) for x in lines) * tp + 0.999) if tp > 0 else 0
+                asc, desc = f.getmetrics()
+                lh = int((asc + desc) * 1.08)
+                ty = oy + ry + (row_h - lh * len(lines)) // 2
+                left, last_xy = shown, (bx + 64 + 26, ty)
+                for line in lines:
+                    seg = line[:max(0, left)]
+                    left -= len(line)
+                    ld.text((bx + 64 + 26, ty), seg, font=f, fill=(255, 255, 255, 255 if is_act else 215))
+                    last_xy = (bx + 64 + 26 + ld.textlength(seg, font=f), ty)
+                    ty += lh
+                    if left <= 0:
+                        break
+                if is_act and tp < 1.0 and int(t * 4) % 2 == 0:       # blinking cursor while typing
+                    cx, cy = last_xy
+                    ld.rectangle((cx + 4, cy + 6, cx + 11, cy + lh - 8), fill=_rgb(c["accent2"]))
+                if ap < 1.0:
+                    layer.putalpha(layer.getchannel("A").point(lambda v: int(v * ap)))
+                win.alpha_composite(layer)
+            if pop < 1.0:
+                win.putalpha(win.getchannel("A").point(lambda v: int(v * pop)))
+            img.alpha_composite(win, (0, int(36 * (1 - pop))))
+        img.save(outdir / f"sc_{i:04d}.png")
+    return outdir / "sc_%04d.png", n, SCR_X - SCR_PAD, SCR_Y - SCR_PAD
+
+
 # ── animated key figure (count-up) ───────────────────────────
 NUM_RE = re.compile(r"[-+−]?\d[\d\s .,]*\d|[-+−]?\d")
 
@@ -446,15 +656,25 @@ def light_sweep(cfg, path: Path):
     img.save(path)
 
 
-def build_cards(cfg, script: dict, date_fr: str, workdir: Path, total: float = 0.0) -> dict:
+def build_cards(cfg, script: dict, date_fr: str, workdir: Path, total: float = 0.0, timeline=None) -> dict:
     """Returns {"cards": {section: png}, "figures": {section: (pattern, n, y)}, "particles": png,
     "progress": (png, y_pad), "sweep": png, "logo": (pattern, n, x, y) | None, "scrim": png}."""
-    cards, figures = {}, {}
+    cards, figures, screens = {}, {}, {}
+    use_screens = cfg["video"].get("layout") == "screens" and timeline
+    spans = {n: (a, b) for n, a, b in section_spans(timeline, total)} if use_screens else {}
     p = workdir / "card_hook.png"
     hook_card(cfg, date_fr, len(script["stories"]), p)
     cards["hook"] = p
     for i, s in enumerate(script["stories"], 1):
         p = workdir / f"card_story{i}.png"
+        if use_screens:
+            story_card_screens(cfg, i, len(script["stories"]), s["headline_fr"], s["source"], p)
+            cards[f"story{i}"] = p
+            a, b = spans[f"story{i}"]
+            segs = [g for g in timeline if g["section"] == f"story{i}"]
+            screens[f"story{i}"] = screen_frames(cfg, s, i, b - a, [g["start"] - a for g in segs],
+                                                 [g["end"] - a for g in segs], workdir / f"screen{i}")
+            continue
         bottom = story_card(cfg, i, len(script["stories"]), s["headline_fr"], s["source"], p)
         cards[f"story{i}"] = p
         kf = s.get("key_figure")
@@ -480,5 +700,5 @@ def build_cards(cfg, script: dict, date_fr: str, workdir: Path, total: float = 0
     timer = None
     if cfg["video"].get("timer") and total:
         timer = timer_frames(cfg, total, workdir / "timer")
-    return {"cards": cards, "figures": figures, "particles": part,
+    return {"cards": cards, "figures": figures, "screens": screens, "particles": part,
             "progress": (prog, prog_pad), "sweep": sweep, "logo": logo, "scrim": shade, "timer": timer}

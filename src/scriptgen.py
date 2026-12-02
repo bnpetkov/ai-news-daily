@@ -37,6 +37,8 @@ RÈGLES DU SCRIPT
 - key_figure : LE chiffre clé de l'actualité s'il y en a un dans l'article (ex. {{"value": "83 $", "label": "prix de l'action"}},
   {{"value": "-40 %", "label": "de clics vers les sites"}}). value ≤ 14 caractères, label ≤ 30 caractères.
   Si l'article ne contient aucun chiffre marquant, mets null. N'invente jamais de chiffre.
+- points_fr : 3 points-clés très courts pour l'écran (un par phrase, dans le même ordre), 44 caractères maximum chacun,
+  sans point final (ex. ["3 nouveaux outils de bureau", "Humains et agents IA ensemble", "Cible Microsoft 365 et Google"]).
 - broll_queries_en : 3 requêtes de 2 à 4 mots anglais pour une banque de vidéos libres (Pexels) : 3 plans DIFFÉRENTS,
   concrets et visuels qui illustrent l'actualité (sujet, lieu, geste, objet), en mouvement, lumineux, faciles à trouver
   (ex. ["data center servers", "hands typing laptop night", "city skyline timelapse"]).
@@ -51,6 +53,7 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
   "stories": [
     {{"headline_fr": "...", "sentences_fr": ["...", "..."]{en_sent},
       "source": "...", "url": "https://...",
+      "points_fr": ["...", "...", "..."],
       "key_figure": {{"value": "...", "label": "..."}} ou null, "broll_queries_en": ["...", "...", "..."]}}
   ],
   "outro_fr": "..."{en_out},
@@ -95,6 +98,8 @@ RÈGLES DU SCRIPT
 - key_figure : LE chiffre clé de l'actualité s'il y en a un dans l'article (ex. {{"value": "-20 %", "label": "de risque cardiaque"}},
   {{"value": "12 000", "label": "participants à l'étude"}}). value ≤ 14 caractères, label ≤ 30 caractères.
   Si l'article ne contient aucun chiffre marquant, mets null. N'invente jamais de chiffre.
+- points_fr : 3 points-clés très courts pour l'écran (un par phrase, dans le même ordre), 44 caractères maximum chacun,
+  sans point final (ex. ["3 nouveaux outils de bureau", "Humains et agents IA ensemble", "Cible Microsoft 365 et Google"]).
 - broll_queries_en : 3 requêtes de 2 à 4 mots anglais pour une banque de vidéos libres (Pexels) : 3 plans DIFFÉRENTS,
   concrets et visuels qui illustrent l'actualité, en mouvement, lumineux, faciles à trouver
   (ex. ["scientist microscope lab", "healthy breakfast table", "person sleeping bed"]).
@@ -109,6 +114,7 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
   "stories": [
     {{"headline_fr": "...", "sentences_fr": ["...", "..."]{en_sent},
       "source": "...", "url": "https://...",
+      "points_fr": ["...", "...", "..."],
       "key_figure": {{"value": "...", "label": "..."}} ou null, "broll_queries_en": ["...", "...", "..."]}}
   ],
   "outro_fr": "..."{en_out},

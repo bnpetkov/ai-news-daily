@@ -9,24 +9,14 @@ import time
 from pathlib import Path
 
 from . import avatar as avatar_mod
+from .render_spans import section_spans  # noqa: F401  (re-exported)
 from .util import ROOT, log, run
 
 FADE = 0.3
+SCREEN_FPS = 10
 SWEEP = 0.55  # seconds for the light band to cross the screen
 
 
-def section_spans(timeline: list[dict], total: float) -> list[tuple[str, float, float]]:
-    order, starts = [], {}
-    for seg in timeline:
-        if seg["section"] not in starts:
-            order.append(seg["section"])
-            starts[seg["section"]] = seg["start"]
-    spans = []
-    for i, name in enumerate(order):
-        a = 0.0 if i == 0 else starts[name] - 0.15
-        b = total if i == len(order) - 1 else starts[order[i + 1]] - 0.15
-        spans.append((name, max(0.0, a), b))
-    return spans
 
 
 def _esc(p: Path) -> str:
@@ -112,6 +102,16 @@ def render(cfg, layers: dict, timeline, total: float, voice: Path, ass: Path, ou
                      f"fade=t=out:st={max(0, d - fout):.3f}:d={fout:.3f}:alpha=1,"
                      f"setpts=PTS-STARTPTS+{a:.3f}/TB[lg{k3}]")
             overlay(f"lg{k3}", a, b, x=str(lx), y=f"'{ly}+{move}'")
+
+        # animated app window with the story points (v4 "screens" layout)
+        if name in layers.get("screens", {}):
+            pattern, n, sx, sy = layers["screens"][name]
+            ks = add("-framerate", str(SCREEN_FPS), "-i", str(pattern))
+            hold = max(0.1, d - n / SCREEN_FPS)
+            f.append(f"[{ks}:v]format=rgba,fps={fps},tpad=stop_mode=clone:stop_duration={hold:.3f},"
+                     f"fade=t=out:st={max(0, d - fout):.3f}:d={fout:.3f}:alpha=1,"
+                     f"setpts=PTS-STARTPTS+{a:.3f}/TB[scr{ks}]")
+            overlay(f"scr{ks}", a, b, x=str(sx), y=f"'{sy}+{move}'")
 
         # key figure counting up (moves with its card)
         if name in figures:

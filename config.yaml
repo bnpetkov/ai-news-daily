@@ -73,6 +73,7 @@ video:
   height: 1920
   fps: 30
   crf: 20
+  layout: screens                    # screens = news as an animated app window (v4) | footage = stock clips behind cards
   brand: "CHRONO IA"
   handle: "@chronoia.suisse"         # shown on the outro card
   logo: true                         # Chrono IA emblem (red ¾ arc + "IA"): animated on the hook, on every card

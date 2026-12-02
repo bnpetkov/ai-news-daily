@@ -93,8 +93,8 @@ def make_video(cfg, script: dict, outdir: Path, date_fr: str, reuse_voice: bool 
     burn = subtitle_lang(cfg)
     ass = work / f"subtitles_{burn}.ass"
     subtitles.write_ass(cues[burn], ass, cfg, hook_end=hook_end)
-    layers = visuals.build_cards(cfg, script, date_fr, work, total)
-    clips = broll.fetch_all(cfg, script, spans, work)
+    layers = visuals.build_cards(cfg, script, date_fr, work, total, timeline)
+    clips = {} if cfg["video"].get("layout") == "screens" else broll.fetch_all(cfg, script, spans, work)
     avatar_files = avatar.build(cfg, voice, total, work) if cfg.get("_avatar") else None
     mus = None
     m = cfg["video"].get("music", "auto")

@@ -18,7 +18,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from src import avatar, broll, fetch, music, render, scriptgen, subtitles, tts, visuals
+from src import avatar, broll, fetch, music, notify, render, scriptgen, subtitles, tts, visuals
 from src.util import (ROOT, duration, fixed_outro, french_date, load_config, load_env, log, now, read_json,
                       resolve_config, setup_paths, subtitle_lang, write_json)
 
@@ -212,9 +212,18 @@ def main():
         if not args.keep_work:
             shutil.rmtree(outdir / "_work", ignore_errors=True)
         log.info("DONE ✔ %s (%.1fs)", video, total)
+        url_file = outdir / "videotheque_url.txt"
+        link = url_file.read_text().strip() if url_file.is_file() else os.environ.get("VIDEOTHEQUE_URL")
+        notify.notify(f"{script['title_fr']}\n{link or ''}".strip(), title="Chrono IA — vidéo prête", link=link)
         return 0
     except Exception as e:
         log.error("FAILED: %s\n%s", e, traceback.format_exc())
+        log_file = ROOT / "logs" / f"{paths['log_prefix']}{day}.log"
+        try:
+            tail = "\n".join(log_file.read_text(encoding="utf-8").splitlines()[-15:])
+        except Exception:
+            tail = ""
+        notify.notify(f"{e}\n\n{tail}".strip(), title="Chrono IA — échec du rendu")
         return 1
 
 

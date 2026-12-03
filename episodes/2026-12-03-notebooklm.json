@@ -1,0 +1,96 @@
+{
+ "title_fr": "NotebookLM : tes cours deviennent un podcast",
+ "date": "2026-12-03",
+ "hook_fr": "Un PDF de cinquante pages ? Fais-en un podcast !",
+ "hook_en": "A fifty-page PDF? Turn it into a podcast!",
+ "outro_fr": "x",
+ "outro_en": "x",
+ "description": "NotebookLM de Google, gratuit avec un compte Google : podcast audio, quiz et fiches à partir de tes propres documents. Cherche NotebookLM.",
+ "hashtags": [
+  "#ChronoIA",
+  "#IA",
+  "#NotebookLM",
+  "#Étudiants",
+  "#Profs"
+ ],
+ "stories": [
+  {
+   "headline_fr": "Tes documents deviennent un podcast",
+   "sentences_fr": [
+    "Importe un cours, un PDF ou un lien dans NotebookLM.",
+    "En un clic, deux voix IA en font un podcast.",
+    "Tu peux même lui demander de t'expliquer plus simplement.",
+    "Tu peux l'écouter en marchant, dans le bus ou à la salle."
+   ],
+   "sentences_en": [
+    "Import a course, a PDF or a link into NotebookLM.",
+    "In one click, two AI voices turn it into a podcast.",
+    "You can even ask it to explain things more simply.",
+    "You can listen while walking, on the bus or at the gym."
+   ],
+   "source": "Google",
+   "url": "https://edu.google.com/ai-notebooklm/",
+   "key_figure": {
+    "value": "2",
+    "label": "voix IA qui discutent"
+   },
+   "broll_query_en": "student headphones studying",
+   "points_fr": [
+    "Un cours, un PDF ou un lien",
+    "Deux voix IA, en un clic",
+    "À écouter partout"
+   ]
+  },
+  {
+   "headline_fr": "Des réponses qui citent tes sources",
+   "sentences_fr": [
+    "Pose une question sur tes documents.",
+    "NotebookLM répond uniquement à partir de tes sources, avec les passages cités.",
+    "Tu vérifies tout, puis tu génères un quiz ou des fiches de révision.",
+    "Les profs s'en servent aussi pour préparer des quiz sur mesure."
+   ],
+   "sentences_en": [
+    "Ask a question about your documents.",
+    "NotebookLM answers only from your sources, with the passages cited.",
+    "You check everything, then generate a quiz or flashcards.",
+    "Teachers also use it to prepare custom quizzes."
+   ],
+   "source": "Google",
+   "url": "https://edu.google.com/ai-notebooklm/",
+   "key_figure": null,
+   "broll_query_en": "notes flashcards desk",
+   "points_fr": [
+    "Réponses tirées de tes sources",
+    "Passages cités, tu vérifies",
+    "Quiz et fiches en un clic"
+   ]
+  },
+  {
+   "headline_fr": "Gratuit et en français",
+   "sentences_fr": [
+    "C'est gratuit avec un compte Google, avec des limites par jour.",
+    "Il fonctionne dans plus de quatre-vingts langues, dont le français.",
+    "Rien à installer : ça marche dans le navigateur et sur mobile.",
+    "Profs, étudiants ou curieux : cherche NotebookLM."
+   ],
+   "sentences_en": [
+    "It is free with a Google account, with daily limits.",
+    "It works in over eighty languages, including French.",
+    "Nothing to install: it works in the browser and on mobile.",
+    "Teachers, students or curious: search NotebookLM."
+   ],
+   "source": "Google",
+   "url": "https://edu.google.com/ai-notebooklm/",
+   "key_figure": {
+    "value": "80+",
+    "label": "langues"
+   },
+   "broll_query_en": "teacher laptop classroom",
+   "points_fr": [
+    "Gratuit avec un compte Google",
+    "Plus de 80 langues, dont le français",
+    "Cherche : NotebookLM"
+   ]
+  }
+ ]
+}

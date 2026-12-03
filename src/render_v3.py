@@ -361,7 +361,17 @@ class Bg:
         bd.text((190, 32), label, font=bf, fill=(70, 70, 78, 255), anchor="lm")
         self.bar = bar
 
+    TINT = None   # (r, g, b) brand colour that replaces the blacks (screen blend), set from v3.bg_tint
+
     def frame(self, p: float, shade: Image.Image, punch: float = 1.0) -> Image.Image:
+        img = self._frame(p, shade, punch)
+        if Bg.TINT:
+            a = np.asarray(img, dtype=np.float32)
+            t = np.array(Bg.TINT, dtype=np.float32)
+            img = Image.fromarray((255 - (255 - a) * (255 - t) / 255).astype(np.uint8))
+        return img
+
+    def _frame(self, p: float, shade: Image.Image, punch: float = 1.0) -> Image.Image:
         if self.kind == "screenshot":  # bright article card on a brand gradient, slow scroll + slow zoom
             cx, cy, cw_, ch_ = self.CARD
             sw, sh_ = self.size
@@ -543,6 +553,7 @@ def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, timer,
     brand = Image.new("RGBA", (W, 340), (0, 0, 0, 0))
     _brand(ImageDraw.Draw(brand), cfg, brand)
     chip_f = _font("Bold", 34)
+    Bg.TINT = tuple(cfg["v3"]["bg_tint"]) if cfg["v3"].get("bg_tint") else None
     shades = {d: make_shade(cfg, d) for d in (1.0, 0.5)}
     pop_imgs = {i: pop_layer(cfg, p["text"]) for i, p in enumerate(pops) if p["kind"] == "name"}
     pills = {s["item"]["source"]: source_pill(cfg, s["item"]["source"]) for s in shots

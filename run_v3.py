@@ -7,6 +7,7 @@
 """
 import argparse
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -115,8 +116,17 @@ def build(cfg, script: dict, outdir: Path, publish: bool = True, title: str | No
                                         encoding="utf-8")
     n_scene = scene_changes(video)
     if publish:
-        subprocess.run(["python3", str(PUBLIER), "ia-en-1-minute", str(video), title or cfg["v3"]["publish_title"]],
-                       check=True)
+        r = subprocess.run(["python3", str(PUBLIER), "ia-en-1-minute", str(video), title or cfg["v3"]["publish_title"]],
+                           check=True, capture_output=True, text=True)
+        m = re.search(r"OK → (.+)$", r.stdout.strip())
+        if m:
+            dest = Path(m.group(1))
+            side = dest.with_suffix(".json")
+            side_meta = read_json(side, {})
+            side_meta["outdir"] = str(outdir)  # lets the vidéothèque's "Publier sur YouTube" button find video.mp4/publish.txt
+            write_json(side, side_meta)
+            videotheque_url = os.environ.get("VIDEOTHEQUE_URL", "http://192.168.1.103:8090")
+            (outdir / "videotheque_url.txt").write_text(f"{videotheque_url}/video/ia-en-1-minute/{dest.name}")
     log.info("DONE ✔ %s | %.1fs | %d shots (planned cuts %d, ffmpeg scene-detect %d) | sources: %s | footage %.0fs, "
              "render %.0fs, total %.0fs", video, total, len(shots), len(shots) - 1, n_scene,
              ", ".join(sorted(sources)) or "none", t_footage, t_render, time.monotonic() - t0)

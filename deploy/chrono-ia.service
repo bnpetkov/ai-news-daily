@@ -1,0 +1,11 @@
+[Unit]
+Description=Chrono IA - daily v3 video (renders + publishes to the local videotheque only, never YouTube)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/chrono-ia-test
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/ai-news-daily/.venv/bin/python3 %h/chrono-ia-test/run_daily.py --engine v3
+TimeoutStartSec=1800

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Chrono IA every day at 07:30 (Europe/Zurich)
+
+[Timer]
+OnCalendar=*-*-* 07:30:00 Europe/Zurich
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

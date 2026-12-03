@@ -58,7 +58,7 @@ tts:
   # tried in order — the multilingual voices sound the most natural
   edge_voices: [fr-FR-RemyMultilingualNeural, fr-FR-HenriNeural]
   # others: fr-FR-VivienneMultilingualNeural (female), fr-FR-DeniseNeural, fr-FR-EloiseNeural
-  edge_rate: "+0%"
+  edge_rate: "+6%"
   piper_model: assets/voices/fr_FR-siwis-medium.onnx
   piper_length_scale: 1.0            # < 1 = faster
   pause_sentence: 0.22               # seconds between sentences
@@ -88,8 +88,8 @@ video:
   colors:
     # Chrono IA: Swiss minimal — near-black, a touch of deep red, red #C8102E accents
     bg: ["0x0c0c0e", "0x1b1b1f", "0x2b0a12", "0x141417"]
-    accent: "#C8102E"
-    accent2: "#FF3B4F"
+    accent: "#FFC400"
+    accent2: "#FFD84D"
     text: "#ffffff"
     muted: "#a9a9b0"
     panel: "#121214"
@@ -130,6 +130,8 @@ subtitles:
 
 # ── v3 "wow" (run_v3.py only) ────────────────────────────────
 v3:
+  hook_fact: false                   # true = huge key figure over the first 1.5 s of the hook
+  bg_tint: [16, 92, 214]             # brand blue replaces the blacks (omit = dark look)
   shot_min: 2.0                      # seconds — cut on a spoken-word boundary between shot_min and shot_max
   shot_max: 3.0
   hook_min: 0.5                      # hook: fast cuts

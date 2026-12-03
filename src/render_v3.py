@@ -72,13 +72,18 @@ def plan_shots(cfg, timeline, total, media: dict) -> list[dict]:
 def plan_pops(timeline, script) -> list[dict]:
     """Names and numbers worth a big pop-up: (time, text, kind). One every ≥ 2.2 s, never in the outro."""
     pops, last = [], -9.0
+    card_end, seen = {}, set()   # story card (number + title) is on screen for ~3.4 s: no pop-up over it
+    for seg in timeline:
+        if seg["section"].startswith("story") and seg["section"] not in seen:
+            seen.add(seg["section"])
+            card_end[seg["section"]] = seg["start"] + 0.45 + 3.4
     for seg in timeline:
         if seg["section"] == "outro":
             continue
         words = seg.get("words", [])
         for i, w in enumerate(words):
             txt = re.sub(r"[^\w$€%°+\-−.,’' ]", "", w["w"]).strip(" .,")
-            if not txt or w["start"] - last < 2.2:
+            if not txt or w["start"] - last < 2.2 or w["start"] < card_end.get(seg["section"], 0):
                 continue
             low = txt.lower().strip("’'")
             if re.search(r"\d", txt):
@@ -558,7 +563,7 @@ def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, timer,
     pop_imgs = {i: pop_layer(cfg, p["text"]) for i, p in enumerate(pops) if p["kind"] == "name"}
     pills = {s["item"]["source"]: source_pill(cfg, s["item"]["source"]) for s in shots
              if s["item"]["kind"] == "screenshot"}
-    fact = hook_fact(script)
+    fact = hook_fact(script) if cfg["v3"].get("hook_fact", True) else None
     fact_f = fit_brand(fact.upper(), 330, W - 120) if fact else None
     fact_story = next((s for s in script["stories"] if s.get("key_figure")), None)
     tm_pat, tm_n, tm_x, tm_y = timer
@@ -607,6 +612,8 @@ def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, timer,
             hook_text(cfg, img, hook_words, t, a)
         elif sec == "outro":
             e = smooth((t - a) / 0.35)
+            base = tuple(int(x * 0.42) for x in (Bg.TINT or (30, 30, 36)))   # solid plate: the CTA stays readable
+            img.alpha_composite(Image.new("RGBA", img.size, base + (int(236 * e),)))
             img.alpha_composite(outro, (0, int((1 - e) * 120)))
         else:
             num, pan = titles[sec]
@@ -628,7 +635,7 @@ def render(cfg, script, timeline, total, voice, ass, bed, sfx_wav, media, timer,
                 d.text((92, 270), label, font=chip_f, fill=(255, 255, 255, 235))
         if s["item"]["kind"] == "screenshot":  # source name pops in over the article
             lt = t - s["start"] - 0.3
-            if lt > 0:
+            if lt > 0 and not (sec.startswith("story") and t < spans[sec][0] + TR + 3.4):
                 paste_c(img, pills[s["item"]["source"]], W / 2, 820, out_back(lt / 0.3))
         return img
 

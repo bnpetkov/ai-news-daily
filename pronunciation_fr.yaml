@@ -22,8 +22,11 @@ case:
   GPUs: "G.P.U."
   API: "A.P.I."
   APIs: "A.P.I."
+  NotebookLM: "Notebook L.M."
   xAI: "X A.I."
 nocase:
+  quiz: "kouiz"
+  quizz: "kouiz"
   cyberattaque: "cybèr-attaque"
   cyberattaques: "cybèr-attaques"
   cybersécurité: "cybèr-sécurité"
